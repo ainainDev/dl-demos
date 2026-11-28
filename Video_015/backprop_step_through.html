@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Backpropagation Step-Through · Day 15 · Deep Learning</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #0b1220; --panel2: #111c33;
+    --text: #e2e8f0; --muted: #94a3b8; --line: #334155;
+    --accent: #38bdf8; --good: #4ade80; --bad: #f43f5e; --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 24px 18px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  h2 { font-size: 1.15rem; margin: 22px 0 8px; color: var(--accent); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px; margin-bottom: 18px; }
+  .card p { margin: 6px 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+  label.slider { display: block; margin: 12px 0 4px; font-weight: 600; }
+  label.slider .val { color: var(--accent); font-family: ui-monospace, Menlo, Consolas, monospace; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=number] { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 8px; width: 90px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .btnrow { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 4px; }
+  button.act { background: var(--accent); color: #082f49; border: 0; border-radius: 8px;
+    padding: 9px 16px; font-size: 1rem; font-weight: 700; cursor: pointer; }
+  button.act.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button.act:disabled { opacity: .45; cursor: default; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .stat .k { color: var(--muted); font-size: .85rem; }
+  .stat .v { font-size: 1.2rem; font-weight: 700; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .stat .v.good { color: var(--good); } .stat .v.warn { color: var(--warn); }
+  .stat .v.bad { color: var(--bad); } .stat .v.acc { color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: .95rem; margin-top: 10px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; }
+  th { background: var(--panel2); color: var(--accent); }
+  td.num, th.num { text-align: right; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  code { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: .92em; }
+  .note { background: #0e2233; border: 1px solid #155e75; border-radius: 8px;
+    padding: 10px 14px; margin-top: 12px; }
+  .note.warnbox { background: #2b1d05; border-color: #713f12; }
+  .note.goodbox { background: #0a2417; border-color: #14532d; }
+  canvas { width: 100%; display: block; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; }
+  #lossChart { height: 240px; }
+  .foot { color: var(--muted); font-size: .88rem; margin-top: 26px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Backpropagation Step-Through <span>· Day 15</span></h1>
+  <p class="sub">The video's 2 &rarr; 2 &rarr; 1 network: predict a student's package (LPA) from
+  CGPA and IQ. Start from the video's values — all weights 1, all biases 0 — watch the
+  forward pass give 18 LPA against the truth of 3 LPA, then take one gradient-descent
+  update step and see the loss fall.</p>
+
+  <div class="card">
+    <h2 style="margin-top:0">1 · Step 0 — the starting weights &amp; biases</h2>
+    <p>Every weight starts at 1, every bias at 0, linear activation everywhere (a regression
+    problem — no sigmoid). Edit any weight or bias, or the learning rate, and the whole
+    step-through recomputes.</p>
+    <div class="grid2">
+      <div>
+        <label class="slider">w&#185;&#8321;&#8321; (IQ &rarr; hidden 1): <span class="val" id="w111Val">1.00</span>
+          <input type="range" id="w111" min="-2" max="2" step="0.05" value="1"></label>
+        <label class="slider">w&#185;&#8322;&#8321; (CGPA &rarr; hidden 1): <span class="val" id="w121Val">1.00</span>
+          <input type="range" id="w121" min="-2" max="2" step="0.05" value="1"></label>
+        <label class="slider">w&#185;&#8321;&#8322; (IQ &rarr; hidden 2): <span class="val" id="w112Val">1.00</span>
+          <input type="range" id="w112" min="-2" max="2" step="0.05" value="1"></label>
+        <label class="slider">w&#185;&#8322;&#8322; (CGPA &rarr; hidden 2): <span class="val" id="w122Val">1.00</span>
+          <input type="range" id="w122" min="-2" max="2" step="0.05" value="1"></label>
+      </div>
+      <div>
+        <label class="slider">w&#178;&#8321;&#8321; (hidden 1 &rarr; output): <span class="val" id="w211Val">1.00</span>
+          <input type="range" id="w211" min="-2" max="2" step="0.05" value="1"></label>
+        <label class="slider">w&#178;&#8322;&#8321; (hidden 2 &rarr; output): <span class="val" id="w221Val">1.00</span>
+          <input type="range" id="w221" min="-2" max="2" step="0.05" value="1"></label>
+        <label class="slider">b&#185;&#8321; (hidden 1 bias): <span class="val" id="b11Val">0.00</span>
+          <input type="range" id="b11" min="-2" max="2" step="0.05" value="0"></label>
+        <label class="slider">b&#185;&#8322; (hidden 2 bias): <span class="val" id="b12Val">0.00</span>
+          <input type="range" id="b12" min="-2" max="2" step="0.05" value="0"></label>
+        <label class="slider">b&#178;&#8321; (output bias): <span class="val" id="b21Val">0.00</span>
+          <input type="range" id="b21" min="-2" max="2" step="0.05" value="0"></label>
+      </div>
+    </div>
+    <label class="slider">Learning rate &eta;: <span class="val" id="etaVal">0.010</span>
+      <input type="range" id="eta" min="0.001" max="0.1" step="0.001" value="0.01"></label>
+    <div class="btnrow">
+      <button class="act" id="resetBtn">Reset to the video's values</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">2 · Step 1 — pick a student</h2>
+    <p>The video gives the first student's prediction (18 LPA) but not their CGPA and IQ
+    separately — only their sum follows from the maths (IQ + CGPA = 9). The sliders below
+    use one split that matches it: IQ 5, CGPA 4. Change them and the sum changes, so the
+    prediction moves away from the video's 18 — that is expected.</p>
+    <label class="slider">IQ (x&#8341;&#8321;): <span class="val" id="iqVal">5</span>
+      <input type="range" id="iq" min="0" max="10" step="0.5" value="5"></label>
+    <label class="slider">CGPA (x&#8341;&#8322;): <span class="val" id="cgpaVal">4</span>
+      <input type="range" id="cgpa" min="0" max="10" step="0.5" value="4"></label>
+    <p>Actual package <code>y = 3 LPA</code> (the truth — fixed data, it never changes).</p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">3 · Steps 2 &amp; 3 — forward pass &amp; loss</h2>
+    <div class="stat-grid">
+      <div class="stat"><div class="k">Hidden output O&#185;&#8321;</div><div class="v acc" id="o11v">–</div></div>
+      <div class="stat"><div class="k">Hidden output O&#185;&#8322;</div><div class="v acc" id="o12v">–</div></div>
+      <div class="stat"><div class="k">Prediction &#375; (LPA)</div><div class="v warn" id="yhatv">–</div></div>
+      <div class="stat"><div class="k">Loss L = (y &minus; &#375;)&#178;</div><div class="v bad" id="lossv">–</div></div>
+    </div>
+    <table>
+      <tr><th>Step</th><th>What happens</th><th class="num">Value</th></tr>
+      <tr><td>Hidden 1</td><td>O&#185;&#8321; = w&#185;&#8321;&#8321;&middot;x&#8341;&#8321; + w&#185;&#8322;&#8321;&middot;x&#8341;&#8322; + b&#185;&#8321;</td><td class="num" id="tO11">–</td></tr>
+      <tr><td>Hidden 2</td><td>O&#185;&#8322; = w&#185;&#8321;&#8322;&middot;x&#8341;&#8321; + w&#185;&#8322;&#8322;&middot;x&#8341;&#8322; + b&#185;&#8322;</td><td class="num" id="tO12">–</td></tr>
+      <tr><td>Output</td><td>&#375; = O&#178;&#8321; = w&#178;&#8321;&#8321;&middot;O&#185;&#8321; + w&#178;&#8322;&#8321;&middot;O&#185;&#8322; + b&#178;&#8321;</td><td class="num" id="tYhat">–</td></tr>
+      <tr><td>Loss</td><td>L = (y &minus; &#375;)&#178; = (3 &minus; &#375;)&#178;</td><td class="num" id="tLoss">–</td></tr>
+    </table>
+    <div class="note" id="videoMatch" style="display:none">
+      With the video's starting weights, the forward pass gives exactly the video's numbers:
+      O&#185;&#8321; = O&#185;&#8322; = 9, prediction 18 LPA, loss 225.
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">4 · Step 4 — one gradient-descent update</h2>
+    <p>The shared factor is &#8706;L/&#8706;&#375; = &minus;2(y &minus; &#375;). Every one of the nine derivatives
+    is built from it, so each reuses work already done — that reuse is what makes
+    backpropagation efficient.</p>
+    <div class="stat-grid">
+      <div class="stat"><div class="k">&#8706;L/&#8706;&#375; = &minus;2(y &minus; &#375;)</div><div class="v acc" id="dLyhat">–</div></div>
+      <div class="stat"><div class="k">New prediction after 1 step</div><div class="v warn" id="newYhat">–</div></div>
+      <div class="stat"><div class="k">New loss after 1 step</div><div class="v good" id="newLoss">–</div></div>
+      <div class="stat"><div class="k">Loss change</div><div class="v" id="lossDelta">–</div></div>
+    </div>
+    <table>
+      <tr><th>Parameter</th><th>Derivative</th><th class="num">Value</th><th class="num">New value</th></tr>
+      <tr><td>w&#178;&#8321;&#8321;</td><td>&minus;2(y &minus; &#375;) &middot; O&#185;&#8321;</td><td class="num" id="d211">–</td><td class="num" id="n211">–</td></tr>
+      <tr><td>w&#178;&#8322;&#8321;</td><td>&minus;2(y &minus; &#375;) &middot; O&#185;&#8322;</td><td class="num" id="d221">–</td><td class="num" id="n221">–</td></tr>
+      <tr><td>b&#178;&#8321;</td><td>&minus;2(y &minus; &#375;)</td><td class="num" id="db21">–</td><td class="num" id="nb21">–</td></tr>
+      <tr><td>w&#185;&#8321;&#8321;</td><td>&minus;2(y &minus; &#375;) &middot; w&#178;&#8321;&#8321; &middot; x&#8341;&#8321;</td><td class="num" id="d111">–</td><td class="num" id="n111">–</td></tr>
+      <tr><td>w&#185;&#8322;&#8321;</td><td>&minus;2(y &minus; &#375;) &middot; w&#178;&#8321;&#8321; &middot; x&#8341;&#8322;</td><td class="num" id="d121">–</td><td class="num" id="n121">–</td></tr>
+      <tr><td>b&#185;&#8321;</td><td>&minus;2(y &minus; &#375;) &middot; w&#178;&#8321;&#8321;</td><td class="num" id="db11">–</td><td class="num" id="nb11">–</td></tr>
+      <tr><td>w&#185;&#8321;&#8322;</td><td>&minus;2(y &minus; &#375;) &middot; w&#178;&#8322;&#8321; &middot; x&#8341;&#8321;</td><td class="num" id="d112">–</td><td class="num" id="n112">–</td></tr>
+      <tr><td>w&#185;&#8322;&#8322;</td><td>&minus;2(y &minus; &#375;) &middot; w&#178;&#8322;&#8321; &middot; x&#8341;&#8322;</td><td class="num" id="d122">–</td><td class="num" id="n122">–</td></tr>
+      <tr><td>b&#185;&#8322;</td><td>&minus;2(y &minus; &#375;) &middot; w&#178;&#8322;&#8321;</td><td class="num" id="db12">–</td><td class="num" id="nb12">–</td></tr>
+    </table>
+    <p style="margin-top:10px">Update rule: <code>w_new = w_old &minus; &eta; &middot; &part;L/&part;w</code> and
+    <code>b_new = b_old &minus; &eta; &middot; &part;L/&part;b</code>.</p>
+    <div class="btnrow">
+      <button class="act" id="stepBtn">Take 1 update step</button>
+      <button class="act" id="tenBtn">Take 10 update steps</button>
+      <button class="act ghost" id="resetRun">Restart the run</button>
+    </div>
+    <div class="note goodbox" id="improvedNote" style="display:none">
+      The loss fell after the update — the weights moved toward their correct values.
+      That is one training step; the video repeats it for all four students, then for
+      many epochs until the loss is minimized.
+    </div>
+    <div class="note warnbox" id="worseNote" style="display:none">
+      The loss went UP after the update — the learning rate is too big for this step.
+      Try a smaller &eta;: a step that overshoots the minimum makes things worse.
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">5 · The loss over update steps</h2>
+    <p>Each point is the loss after one more update step on this same student, starting
+    from the current weights. The curve should head down toward 0.</p>
+    <canvas id="lossChart" width="920" height="240"></canvas>
+  </div>
+
+  <p class="foot">Day 15 — Backpropagation in Deep Learning | Part 1 | The What? · CampusX 100 Days of Deep Learning.
+  Next: Day 16 — Backpropagation Part 2 | The How.</p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const Y = 3; // actual package, LPA — fixed data
+const IDS = ['w111', 'w121', 'w112', 'w122', 'w211', 'w221', 'b11', 'b12', 'b21'];
+const DEFAULTS = { w111: 1, w121: 1, w112: 1, w122: 1, w211: 1, w221: 1, b11: 0, b12: 0, b21: 0 };
+
+let history = []; // loss after each update step, starting from the current weights
+
+function params() {
+  const p = {};
+  IDS.forEach(id => { p[id] = +$(id).value; });
+  p.iq = +$('iq').value; p.cgpa = +$('cgpa').value; p.eta = +$('eta').value;
+  return p;
+}
+
+function forward(p) {
+  const o11 = p.w111 * p.iq + p.w121 * p.cgpa + p.b11;
+  const o12 = p.w112 * p.iq + p.w122 * p.cgpa + p.b12;
+  const yhat = p.w211 * o11 + p.w221 * o12 + p.b21;
+  const loss = (Y - yhat) * (Y - yhat);
+  return { o11, o12, yhat, loss };
+}
+
+function gradients(p, f) {
+  const dLdy = -2 * (Y - f.yhat); // shared factor
+  return {
+    dLdy,
+    w211: dLdy * f.o11,
+    w221: dLdy * f.o12,
+    b21: dLdy,
+    w111: dLdy * p.w211 * p.iq,
+    w121: dLdy * p.w211 * p.cgpa,
+    b11: dLdy * p.w211,
+    w112: dLdy * p.w221 * p.iq,
+    w122: dLdy * p.w221 * p.cgpa,
+    b12: dLdy * p.w221
+  };
+}
+
+function step(p, f, g) {
+  const np = Object.assign({}, p);
+  IDS.forEach(id => {
+    const key = id === 'w111' ? 'w111' : id; // gradient keys match slider ids
+    np[id] = p[id] - p.eta * g[key];
+  });
+  return np;
+}
+
+const fmt = (v, d) => v.toFixed(d === undefined ? 2 : d);
+
+function update() {
+  const p = params();
+  $('iqVal').textContent = p.iq;
+  $('cgpaVal').textContent = p.cgpa;
+  $('etaVal').textContent = p.eta.toFixed(3);
+  IDS.forEach(id => { $(id + 'Val').textContent = fmt(p[id]); });
+
+  const f = forward(p);
+  const g = gradients(p, f);
+  const np = step(p, f, g);
+  const nf = forward(np);
+
+  $('o11v').textContent = fmt(f.o11);
+  $('o12v').textContent = fmt(f.o12);
+  $('yhatv').textContent = fmt(f.yhat) + ' LPA';
+  $('lossv').textContent = fmt(f.loss, 1);
+  $('tO11').textContent = fmt(p.w111) + ' \u00d7 ' + fmt(p.iq) + ' + ' + fmt(p.w121) + ' \u00d7 ' + fmt(p.cgpa) + ' + ' + fmt(p.b11) + ' = ' + fmt(f.o11);
+  $('tO12').textContent = fmt(p.w112) + ' \u00d7 ' + fmt(p.iq) + ' + ' + fmt(p.w122) + ' \u00d7 ' + fmt(p.cgpa) + ' + ' + fmt(p.b12) + ' = ' + fmt(f.o12);
+  $('tYhat').textContent = fmt(p.w211) + ' \u00d7 ' + fmt(f.o11) + ' + ' + fmt(p.w221) + ' \u00d7 ' + fmt(f.o12) + ' + ' + fmt(p.b21) + ' = ' + fmt(f.yhat);
+  $('tLoss').textContent = '(' + Y + ' \u2212 ' + fmt(f.yhat) + ')\u00b2 = ' + fmt(f.loss, 1);
+
+  // the video's own numbers: all weights 1, all biases 0, IQ + CGPA = 9
+  const isVideo = IDS.every(id => p[id] === DEFAULTS[id]) && (p.iq + p.cgpa === 9);
+  $('videoMatch').style.display = isVideo ? 'block' : 'none';
+
+  $('dLyhat').textContent = fmt(g.dLdy, 1);
+  $('newYhat').textContent = fmt(nf.yhat) + ' LPA';
+  $('newLoss').textContent = fmt(nf.loss, 1);
+  const delta = nf.loss - f.loss;
+  $('lossDelta').textContent = (delta <= 0 ? '' : '+') + fmt(delta, 1);
+  $('lossDelta').className = 'v ' + (delta <= 0 ? 'good' : 'bad');
+
+  const pairs = [['d211', 'n211', 'w211'], ['d221', 'n221', 'w221'], ['db21', 'nb21', 'b21'],
+    ['d111', 'n111', 'w111'], ['d121', 'n121', 'w121'], ['db11', 'nb11', 'b11'],
+    ['d112', 'n112', 'w112'], ['d122', 'n122', 'w122'], ['db12', 'nb12', 'b12']];
+  pairs.forEach(([dId, nId, key]) => {
+    $(dId).textContent = fmt(g[key], 1);
+    $(nId).textContent = fmt(np[key], 3);
+  });
+
+  $('improvedNote').style.display = delta < 0 ? 'block' : 'none';
+  $('worseNote').style.display = delta > 0 ? 'block' : 'none';
+  drawLoss();
+}
+
+function applyStep(n) {
+  let p = params();
+  for (let i = 0; i < n; i++) {
+    const f = forward(p);
+    const g = gradients(p, f);
+    p = step(p, f, g);
+    history.push(forward(p).loss);
+    if (history.length > 200) history.shift();
+  }
+  IDS.forEach(id => { $(id).value = p[id]; });
+  update();
+}
+
+function drawLoss() {
+  const cv = $('lossChart'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, padL = 56, padB = 28, padT = 14, padR = 14;
+  ctx.clearRect(0, 0, W, H);
+  const p0 = params();
+  const startLoss = forward(p0).loss;
+  const data = [startLoss].concat(history);
+  const maxL = Math.max.apply(null, data.concat([1]));
+  const X = i => padL + i / Math.max(data.length - 1, 1) * (W - padL - padR);
+  const Yc = l => H - padB - (l / maxL) * (H - padB - padT);
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(padL, padT); ctx.lineTo(padL, H - padB); ctx.lineTo(W - padR, H - padB); ctx.stroke();
+  ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText(maxL.toFixed(0), 8, Yc(maxL) + 4);
+  ctx.fillText('0', 8, H - padB + 4);
+  ctx.fillText('update steps \u2192', W - 110, H - 8);
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5; ctx.beginPath();
+  data.forEach((l, i) => {
+    const px = X(i), py = Yc(l);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+  // start point (current loss) and last point
+  ctx.fillStyle = '#f43f5e';
+  ctx.beginPath(); ctx.arc(X(0), Yc(data[0]), 5, 0, Math.PI * 2); ctx.fill();
+  if (data.length > 1) {
+    ctx.fillStyle = '#4ade80';
+    ctx.beginPath(); ctx.arc(X(data.length - 1), Yc(data[data.length - 1]), 5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText('start: L = ' + fmt(data[0], 1), Math.min(X(0) + 10, W - 170), Math.max(Yc(data[0]) - 10, padT + 4));
+}
+
+IDS.concat(['iq', 'cgpa', 'eta']).forEach(id =>
+  $(id).addEventListener('input', () => { history = []; update(); }));
+$('resetBtn').addEventListener('click', () => {
+  IDS.forEach(id => { $(id).value = DEFAULTS[id]; });
+  $('iq').value = 5; $('cgpa').value = 4; $('eta').value = 0.01;
+  history = []; update();
+});
+$('stepBtn').addEventListener('click', () => applyStep(1));
+$('tenBtn').addEventListener('click', () => applyStep(10));
+$('resetRun').addEventListener('click', () => {
+  IDS.forEach(id => { $(id).value = DEFAULTS[id]; });
+  $('iq').value = 5; $('cgpa').value = 4;
+  history = []; update();
+});
+update();
+</script>
+</body>
+</html>

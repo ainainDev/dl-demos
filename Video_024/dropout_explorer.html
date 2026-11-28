@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 24 — Dropout Explorer</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --line:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:14px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:flex-end; }
+  .ctl label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  .ctl output { color:var(--accent); font-weight:700; }
+  .seg { display:flex; gap:6px; }
+  .seg button, .btn { background:#1e293b; color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:8px 14px; cursor:pointer; font-size:14px; }
+  .seg button.active { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:700; }
+  .btn.primary { background:var(--accent); color:#082f49; font-weight:700; border-color:var(--accent); }
+  .btn:disabled { opacity:.45; cursor:default; }
+  input[type=range] { width:190px; accent-color:var(--accent); }
+  .presets { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .presets button { background:#1e293b; color:var(--text); border:1px dashed var(--line);
+    border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  .presets button:hover { border-color:var(--accent); color:var(--accent); }
+  canvas { width:100%; display:block; border-radius:8px; background:#0b1220; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .stat { background:#111c33; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:20px; font-weight:700; margin-top:2px; }
+  .legend { font-size:13px; color:var(--muted); margin-top:10px; line-height:1.7; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  .note { font-size:13px; color:var(--muted); line-height:1.6; }
+  .note b { color:var(--text); }
+  .modebanner { border-radius:8px; padding:10px 12px; font-size:14px; margin-bottom:12px; }
+  .modebanner.train { background:#082f49; border:1px solid var(--accent); }
+  .modebanner.infer { background:#052e16; border:1px solid var(--good); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Dropout Explorer — a different network every epoch</h1>
+  <p class="sub">Day 24 · CampusX 100 Days of Deep Learning · The video's network: 5 inputs → 5 → 5 → 1 output (fully connected)</p>
+
+  <div class="card">
+    <div class="controls">
+      <div class="ctl"><label>Mode</label>
+        <div class="seg" id="modeSeg">
+          <button data-m="train" class="active">Training</button>
+          <button data-m="infer">Inference (test)</button>
+        </div>
+      </div>
+      <div class="ctl"><label>Dropout rate p <output id="pOut">0.50</output></label>
+        <input type="range" id="prate" min="0" max="0.9" step="0.05" value="0.5">
+      </div>
+      <button class="btn primary" id="stepBtn">▶ New training step (re-roll mask)</button>
+      <button class="btn" id="resetBtn">Reset</button>
+    </div>
+    <div class="presets">
+      <span style="color:var(--muted);font-size:13px;align-self:center;">Video presets:</span>
+      <button data-preset="p50">p = 0.5 — half the neurons off each epoch</button>
+      <button data-preset="p25">p = 0.25 — the video's scaling example (×0.75)</button>
+      <button data-preset="p0">p = 0 — no dropout</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="modebanner train" id="modeBanner"></div>
+    <canvas id="net" width="920" height="420"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:#38bdf8"></i>Input neuron (active)</span> &nbsp;
+      <span><i class="dot" style="background:#fbbf24"></i>Hidden neuron (active)</span> &nbsp;
+      <span><i class="dot" style="background:#4ade80"></i>Output neuron (never dropped)</span> &nbsp;
+      <span><i class="dot" style="background:#475569"></i>✕ Switched off this step (disconnected)</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><div class="k">Training steps (epochs) so far</div><div class="v" id="stSteps">0</div></div>
+      <div class="stat"><div class="k">Neurons kept this step</div><div class="v" id="stKept">15 / 15</div></div>
+      <div class="stat"><div class="k">Kept fraction this step</div><div class="v" id="stFrac">—</div></div>
+      <div class="stat"><div class="k">Expected kept (1 − p)</div><div class="v" id="stExp">0.50</div></div>
+      <div class="stat"><div class="k">Average kept fraction (all steps)</div><div class="v" id="stAvg">—</div></div>
+      <div class="stat"><div class="k">Possible architectures 2ⁿ</div><div class="v" id="stArch">32768</div></div>
+      <div class="stat"><div class="k">Test-time weight scale (1 − p)</div><div class="v" id="stScale">×0.50</div></div>
+      <div class="stat"><div class="k">Example weight w = 1.00 at test time</div><div class="v" id="stW">0.50</div></div>
+    </div>
+    <p class="note" style="margin:12px 0 0">Each training step re-rolls the mask: every input and hidden neuron is switched off
+      independently with probability <b>p</b>, so over 10 steps you train 10 different networks. With <b>n = 15</b> droppable
+      neurons there are <b>2¹⁵ = 32768</b> possible architectures (the video's example: 10 nodes → 2¹⁰ = 1024) — an ensemble
+      in disguise, like a random forest. At <b>inference</b> every neuron is back on, but each weight is scaled by
+      <b>(1 − p)</b> to match the fraction of training time it was present — with p = 0.25 a neuron was present 75% of the
+      time, so its weight is multiplied by 0.75. Keras does this scaling automatically.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- the video's network: 5 inputs, two hidden layers of 5, 1 output ----
+const LAYERS = [5, 5, 5, 1];
+const LAYER_NAMES = ["Input (5)", "Hidden 1 (5)", "Hidden 2 (5)", "Output (1)"];
+const N_DROPPABLE = LAYERS[0] + LAYERS[1] + LAYERS[2]; // 15 (output never dropped)
+
+// Seeded RNG (mulberry32) so runs are reproducible
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
+  t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+let rng = mulberry32(20261124);
+
+// Roll one dropout mask: true = neuron kept (active), false = switched off.
+// The output neuron is always kept.
+function rollMask(p, layers, rand){
+  return layers.map(function(count, li){
+    const row = [];
+    for(let i=0;i<count;i++){
+      if(li === layers.length - 1){ row.push(true); }
+      else { row.push(rand() >= p); }
+    }
+    return row;
+  });
+}
+
+function countKept(mask){
+  let kept = 0;
+  for(let li=0; li<mask.length-1; li++) for(const v of mask[li]) if(v) kept++;
+  return kept;
+}
+
+let mode = "train";
+let steps = 0, keptSum = 0;
+let mask = rollMask(0, LAYERS, rng); // start: full network
+
+const $ = id => document.getElementById(id);
+const cv = $("net"), ctx = cv.getContext("2d");
+
+function nodeXY(li, i, count){
+  const x = 110 + li * 230;
+  const y = count === 1 ? cv.height/2 : 50 + i * (cv.height - 110) / (count - 1);
+  return [x, y];
+}
+
+function draw(){
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const pos = LAYERS.map((c, li) => Array.from({length:c}, (_, i) => nodeXY(li, i, c)));
+  // connections between active neurons only
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 1;
+  for(let li=0; li<LAYERS.length-1; li++){
+    for(let i=0; i<LAYERS[li]; i++){
+      if(!mask[li][i]) continue;
+      for(let j=0; j<LAYERS[li+1]; j++){
+        if(!mask[li+1][j]) continue;
+        ctx.beginPath();
+        ctx.moveTo(pos[li][i][0], pos[li][i][1]);
+        ctx.lineTo(pos[li+1][j][0], pos[li+1][j][1]);
+        ctx.stroke();
+      }
+    }
+  }
+  // neurons
+  for(let li=0; li<LAYERS.length; li++){
+    for(let i=0; i<LAYERS[li]; i++){
+      const [x, y] = pos[li][i];
+      const on = mask[li][i];
+      ctx.beginPath(); ctx.arc(x, y, 17, 0, 7);
+      ctx.fillStyle = !on ? "#475569" : (li === 0 ? "#38bdf8" : (li === 3 ? "#4ade80" : "#fbbf24"));
+      ctx.fill();
+      ctx.strokeStyle = on ? "#ffffff" : "#1e293b"; ctx.lineWidth = 2; ctx.stroke();
+      if(!on){
+        ctx.fillStyle = "#0f172a"; ctx.font = "bold 15px system-ui";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("✕", x, y + 1);
+      }
+    }
+    ctx.fillStyle = "#e2e8f0"; ctx.font = "13px system-ui";
+    ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    ctx.fillText(LAYER_NAMES[li], pos[li][0][0], cv.height - 12);
+  }
+}
+
+function currentP(){ return parseFloat($("prate").value); }
+
+function updateUI(){
+  const p = currentP();
+  $("pOut").textContent = p.toFixed(2);
+  const kept = countKept(mask);
+  $("stSteps").textContent = steps;
+  $("stKept").textContent = kept + " / " + N_DROPPABLE;
+  $("stFrac").textContent = steps === 0 ? "—" : (kept / N_DROPPABLE).toFixed(2);
+  $("stExp").textContent = (1 - p).toFixed(2);
+  $("stAvg").textContent = steps === 0 ? "—" : (keptSum / (steps * N_DROPPABLE)).toFixed(2);
+  $("stArch").textContent = Math.pow(2, N_DROPPABLE).toLocaleString("en-US");
+  $("stScale").textContent = "×" + (1 - p).toFixed(2);
+  $("stW").textContent = (1.00 * (1 - p)).toFixed(2);
+  const banner = $("modeBanner");
+  if(mode === "train"){
+    banner.className = "modebanner train";
+    banner.innerHTML = "<b>Training mode:</b> each step randomly switches off neurons with probability p = " +
+      p.toFixed(2) + ". Only the remaining network trains for that step — press <b>New training step</b> to re-roll the mask.";
+  } else {
+    banner.className = "modebanner infer";
+    banner.innerHTML = "<b>Inference (test) mode:</b> dropout is OFF — every neuron and connection is available. " +
+      "But each weight is scaled by <b>(1 − p) = " + (1 - p).toFixed(2) + "</b>, because during training it was only present " +
+      Math.round((1 - p) * 100) + "% of the time. Keras applies this scaling automatically.";
+  }
+  $("stepBtn").disabled = (mode !== "train");
+}
+
+function newStep(){
+  if(mode !== "train") return;
+  mask = rollMask(currentP(), LAYERS, rng);
+  steps++;
+  keptSum += countKept(mask);
+  draw(); updateUI();
+}
+
+function setMode(m){
+  mode = m;
+  document.querySelectorAll("#modeSeg button").forEach(b =>
+    b.classList.toggle("active", b.dataset.m === m));
+  if(m === "infer"){ mask = rollMask(0, LAYERS, rng); } // all neurons back on
+  draw(); updateUI();
+}
+
+function reset(){
+  rng = mulberry32(20261124);
+  steps = 0; keptSum = 0;
+  mask = rollMask(0, LAYERS, rng);
+  $("prate").value = 0.5;
+  setMode("train");
+}
+
+document.querySelectorAll("#modeSeg button").forEach(b =>
+  b.addEventListener("click", () => setMode(b.dataset.m)));
+$("prate").addEventListener("input", () => { draw(); updateUI(); });
+$("stepBtn").addEventListener("click", newStep);
+$("resetBtn").addEventListener("click", reset);
+document.querySelectorAll("[data-preset]").forEach(b => b.addEventListener("click", () => {
+  if(b.dataset.preset === "p50"){ $("prate").value = 0.5; }
+  if(b.dataset.preset === "p25"){ $("prate").value = 0.25; }
+  if(b.dataset.preset === "p0"){ $("prate").value = 0; }
+  setMode("train");
+  newStep();
+}));
+
+reset();
+</script>
+</body>
+</html>

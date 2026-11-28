@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CNN Backpropagation Part 1 — Step-Through (Day 47)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; padding: 24px; }
+  h1 { font-size: 1.5rem; margin-bottom: 6px; }
+  h1 span { color: #38bdf8; }
+  .sub { color: #94a3b8; margin-bottom: 20px; font-size: 0.95rem; line-height: 1.5; max-width: 980px; }
+  .sub b { color: #e2e8f0; }
+  .grid { display: grid; grid-template-columns: 1fr 1.15fr; gap: 20px; max-width: 1150px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: #0b1220; border: 1px solid #1e293b; border-radius: 12px; padding: 20px; }
+  .card h2 { font-size: 1.05rem; color: #38bdf8; margin-bottom: 12px; }
+  label { display: block; font-size: 0.88rem; color: #94a3b8; margin-bottom: 4px; }
+  .val { color: #e2e8f0; font-weight: 700; }
+  input[type=range] { width: 100%; margin: 6px 0 12px; accent-color: #38bdf8; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .controls button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-size: 0.88rem; }
+  .controls button:hover { border-color: #38bdf8; color: #38bdf8; }
+  .controls button.primary { border-color: #4ade80; color: #4ade80; }
+  .controls button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .big { font-size: 1.9rem; font-weight: 800; color: #fbbf24; margin: 8px 0 2px; }
+  .formula { font-size: 0.95rem; color: #94a3b8; line-height: 1.7; }
+  .formula b { color: #e2e8f0; }
+  .formula .good { color: #4ade80; font-weight: 700; }
+  .formula .bad { color: #f43f5e; font-weight: 700; }
+  .formula .warn { color: #fbbf24; font-weight: 700; }
+  .formula .accent { color: #38bdf8; font-weight: 700; }
+  .note { font-size: 0.85rem; color: #94a3b8; line-height: 1.5; margin-top: 10px; }
+  .note b { color: #4ade80; }
+  .walk { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; }
+  .stage { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 6px 9px; font-size: 0.82rem; text-align: center; }
+  .stage b { display: block; font-size: 0.95rem; color: #e2e8f0; }
+  .stage.train { border-color: #fbbf24; }
+  .arr { color: #94a3b8; }
+  .row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+  .row4 input { width: 100%; padding: 9px 6px; border-radius: 7px; background: #1e293b; border: 2px solid #334155; color: #e2e8f0; font-size: 0.98rem; font-weight: 700; text-align: center; outline: none; }
+  .row4 input:focus { border-color: #38bdf8; }
+  .row4.f input { border-color: #4ade80; }
+  .row4.w input { border-color: #fbbf24; }
+  .ybtns { display: flex; gap: 8px; margin-bottom: 12px; }
+  .ybtns button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; padding: 7px 16px; cursor: pointer; font-size: 0.9rem; }
+  .ybtns button.active { border-color: #38bdf8; color: #38bdf8; background: #12314d; }
+  .steps { list-style: none; counter-reset: step; }
+  .steps li { padding: 10px 12px; border: 1px solid #1e293b; border-radius: 9px; margin-bottom: 8px; color: #64748b; font-size: 0.93rem; line-height: 1.55; }
+  .steps li.on { color: #e2e8f0; border-color: #38bdf8; background: #0d1b30; }
+  .steps li.done { color: #94a3b8; border-color: #334155; }
+  .steps li b { color: #fbbf24; }
+  .steps li .good { color: #4ade80; font-weight: 700; }
+  .barwrap { height: 18px; background: #1e293b; border-radius: 9px; overflow: hidden; margin: 10px 0 4px; }
+  .bar { height: 100%; background: #4ade80; border-radius: 9px; transition: width 0.2s; }
+  .barlab { display: flex; justify-content: space-between; font-size: 0.8rem; color: #94a3b8; }
+  .footer { color: #64748b; font-size: 0.82rem; margin-top: 20px; max-width: 1150px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<h1>CNN Backpropagation Part 1 <span>Step-Through</span> — Day 47</h1>
+<p class="sub">The video's toy CNN: a <b>6×6</b> image → one 3×3 filter → ReLU → 2×2 max pooling (stride 2) → flatten → one sigmoid output neuron — only <b>15 trainable parameters</b> (9+1 in the filter, 4+1 in the output neuron). This demo walks the <b>ANN part</b>: edit the flattened vector <b>F</b>, the output weights <b>W2</b>, the bias <b>b2</b> and the label <b>y</b>, then step through the forward pass and the chain rule to get <b>∂L/∂W2 = (A2 − y)·Fᵀ</b> and <b>∂L/∂b2 = A2 − y</b>, and apply one gradient-descent update. The CNN-side gradients (∂L/∂W1, ∂L/∂b1) are Part 2.</p>
+
+<div class="grid">
+  <div>
+    <div class="card">
+      <h2>1 · The toy CNN — shape walk</h2>
+      <div class="walk">
+        <div class="stage"><b>X</b>6×6</div><span class="arr">→ conv W1 (3×3) →</span>
+        <div class="stage"><b>Z1</b>4×4</div><span class="arr">→ ReLU →</span>
+        <div class="stage"><b>A1</b>4×4</div><span class="arr">→ pool 2×2, s2 →</span>
+        <div class="stage"><b>P1</b>2×2</div><span class="arr">→ flatten →</span>
+        <div class="stage train"><b>F</b>4×1</div><span class="arr">→ W2·F + b2 →</span>
+        <div class="stage train"><b>A2 = ŷ</b>1×1</div><span class="arr">→ BCE →</span>
+        <div class="stage"><b>L</b>scalar</div>
+      </div>
+      <p class="note">Trainable parameters: filter <b>9 weights + 1 bias = 10</b>, output neuron <b>4 weights + 1 bias = 5</b> — <b>15 total</b>. ReLU, pooling and flatten have none.</p>
+    </div>
+
+    <div class="card" style="margin-top:20px">
+      <h2>2 · Edit F, W2, b2 and y</h2>
+      <label>F — flattened features (4×1, after pooling + flatten)</label>
+      <div class="row4 f">
+        <input id="f0" type="number" step="0.1" value="0.9">
+        <input id="f1" type="number" step="0.1" value="0.2">
+        <input id="f2" type="number" step="0.1" value="0.5">
+        <input id="f3" type="number" step="0.1" value="0.7">
+      </div>
+      <label>W2 — output weights (1×4)</label>
+      <div class="row4 w">
+        <input id="w0" type="number" step="0.1" value="0.4">
+        <input id="w1" type="number" step="0.1" value="-0.3">
+        <input id="w2" type="number" step="0.1" value="0.6">
+        <input id="w3" type="number" step="0.1" value="0.1">
+      </div>
+      <label>b2 — output bias: <span class="val" id="b2Val">-0.20</span></label>
+      <input id="b2" type="range" min="-2" max="2" step="0.05" value="-0.2">
+      <label>True label y (cat vs dog)</label>
+      <div class="ybtns">
+        <button id="y0" type="button">y = 0</button>
+        <button id="y1" type="button" class="active">y = 1</button>
+      </div>
+      <label>Learning rate α: <span class="val" id="lrVal">0.50</span></label>
+      <input id="lr" type="range" min="0.05" max="2" step="0.05" value="0.5">
+      <div class="controls">
+        <button id="reset" type="button">Reset values</button>
+        <button id="apply" type="button" class="primary">Apply one GD update →</button>
+      </div>
+      <p class="note" id="updateNote">“Apply one GD update” writes the updated W2 and b2 back into the boxes above, so you can watch the loss fall step by step.</p>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>3 · Forward pass → chain rule → gradients</h2>
+      <div class="controls" style="margin:0 0 14px">
+        <button id="prev" type="button">← Back</button>
+        <button id="next" type="button" class="primary">Next step →</button>
+        <button id="all" type="button">Show all</button>
+      </div>
+      <ul class="steps" id="steps"></ul>
+      <div class="barwrap"><div class="bar" id="predBar"></div></div>
+      <div class="barlab"><span>prediction A2 = ŷ</span><span id="predLab">—</span></div>
+      <p class="formula" id="summary" style="margin-top:12px"></p>
+    </div>
+  </div>
+</div>
+
+<p class="footer">Formulas from the video: Z2 = W2·F + b2, A2 = σ(Z2), L = −[y·log A2 + (1−y)·log(1−A2)], ∂L/∂A2 = (A2−y)/[A2(1−A2)], ∂A2/∂Z2 = A2(1−A2), so ∂L/∂Z2 = A2 − y, ∂L/∂W2 = (A2−y)·Fᵀ (shape 1×4, matching W2), ∂L/∂b2 = A2 − y. Update: W2 ← W2 − α·∂L/∂W2, b2 ← b2 − α·∂L/∂b2. The starting numbers are an illustration, not from the video.</p>
+
+<script>
+"use strict";
+function sigmoid(z) { return 1 / (1 + Math.exp(-z)); }
+function fmt(x, d) { return (x >= 0 ? "+" : "") + x.toFixed(d === undefined ? 3 : d); }
+function fmtu(x, d) { return x.toFixed(d === undefined ? 3 : d); }
+
+var state = { y: 1, step: 0 };
+var DEFAULTS = { F: [0.9, 0.2, 0.5, 0.7], W: [0.4, -0.3, 0.6, 0.1], b2: -0.2, lr: 0.5 };
+
+function readInputs() {
+  var F = [], W = [], i;
+  for (i = 0; i < 4; i++) {
+    F.push(parseFloat(document.getElementById("f" + i).value) || 0);
+    W.push(parseFloat(document.getElementById("w" + i).value) || 0);
+  }
+  return { F: F, W: W,
+           b2: parseFloat(document.getElementById("b2").value),
+           lr: parseFloat(document.getElementById("lr").value),
+           y: state.y };
+}
+
+function compute(inp) {
+  var z2 = inp.b2, i;
+  for (i = 0; i < 4; i++) z2 += inp.W[i] * inp.F[i];
+  var a2 = sigmoid(z2);
+  var eps = 1e-12;
+  var loss = -(inp.y * Math.log(Math.max(a2, eps)) + (1 - inp.y) * Math.log(Math.max(1 - a2, eps)));
+  var err = a2 - inp.y;                       // dL/dZ2
+  var dLdA2 = err / (a2 * (1 - a2));          // loss derivative
+  var dA2dZ2 = a2 * (1 - a2);                 // sigmoid derivative
+  var gW = inp.F.map(function (f) { return err * f; });  // (A2-y) * F^T, shape 1x4
+  var gb = err;                               // dL/db2
+  var Wnew = inp.W.map(function (w, i) { return w - inp.lr * gW[i]; });
+  var bnew = inp.b2 - inp.lr * gb;
+  var z2n = bnew;
+  for (i = 0; i < 4; i++) z2n += Wnew[i] * inp.F[i];
+  var a2n = sigmoid(z2n);
+  var lossNew = -(inp.y * Math.log(Math.max(a2n, eps)) + (1 - inp.y) * Math.log(Math.max(1 - a2n, eps)));
+  return { z2: z2, a2: a2, loss: loss, err: err, dLdA2: dLdA2, dA2dZ2: dA2dZ2,
+           gW: gW, gb: gb, Wnew: Wnew, bnew: bnew, a2n: a2n, lossNew: lossNew };
+}
+
+function render() {
+  var inp = readInputs();
+  var r = compute(inp);
+  document.getElementById("b2Val").textContent = fmtu(inp.b2, 2);
+  document.getElementById("lrVal").textContent = fmtu(inp.lr, 2);
+
+  var terms = inp.W.map(function (w, i) { return "(" + fmtu(w, 2) + "×" + fmtu(inp.F[i], 2) + ")"; }).join(" + ");
+  var stepsHtml = [
+    "<b>Forward 1 — Z2 = W2·F + b2</b><br>" + terms + " + (" + fmtu(inp.b2, 2) + ") = <b>" + fmtu(r.z2) + "</b>",
+    "<b>Forward 2 — A2 = σ(Z2) = ŷ</b><br>σ(" + fmtu(r.z2) + ") = <b>" + fmtu(r.a2) + "</b> &nbsp;(true label y = " + inp.y + ")",
+    "<b>Forward 3 — loss L (binary cross-entropy)</b><br>L = −[y·log A2 + (1−y)·log(1−A2)] = <b>" + fmtu(r.loss) + "</b>",
+    "<b>Backward 1 — loss derivative</b><br>∂L/∂A2 = (A2−y) / [A2(1−A2)] = <b>" + fmt(r.dLdA2) + "</b>",
+    "<b>Backward 2 — sigmoid derivative</b><br>∂A2/∂Z2 = A2(1−A2) = <b>" + fmtu(r.dA2dZ2) + "</b>",
+    "<b>Backward 3 — error term (the A2(1−A2) cancels)</b><br>∂L/∂Z2 = ∂L/∂A2 × ∂A2/∂Z2 = A2 − y = <b>" + fmt(r.err) + "</b> <span class='good'>✓ prediction − label</span>",
+    "<b>Backward 4 — gradients</b><br>∂L/∂W2 = (A2−y)·Fᵀ = [" + r.gW.map(function (g) { return fmt(g); }).join(", ") + "] &nbsp;<span class='good'>shape 1×4 ✓ = W2</span><br>∂L/∂b2 = A2 − y = <b>" + fmt(r.gb) + "</b>",
+    "<b>Gradient-descent update (α = " + fmtu(inp.lr, 2) + ")</b><br>W2 ← [" + r.Wnew.map(function (w) { return fmtu(w); }).join(", ") + "], &nbsp;b2 ← " + fmtu(r.bnew) + "<br>new prediction A2 = <b>" + fmtu(r.a2n) + "</b>, new loss L = <b>" + fmtu(r.lossNew) + "</b> " +
+      (r.lossNew < r.loss ? "<span class='good'>↓ loss went down</span>" : "<span class='good'>loss changed</span>")
+  ];
+
+  var ul = document.getElementById("steps");
+  ul.innerHTML = "";
+  stepsHtml.forEach(function (h, i) {
+    var li = document.createElement("li");
+    li.innerHTML = h;
+    if (i === state.step) li.className = "on";
+    else if (i < state.step) li.className = "done";
+    ul.appendChild(li);
+  });
+  document.getElementById("prev").disabled = state.step <= 0;
+  document.getElementById("next").disabled = state.step >= stepsHtml.length - 1;
+
+  var bar = document.getElementById("predBar");
+  bar.style.width = (r.a2 * 100).toFixed(1) + "%";
+  bar.style.background = (inp.y === 1) ? "#4ade80" : "#f43f5e";
+  document.getElementById("predLab").textContent = "A2 = " + fmtu(r.a2) + "  ·  y = " + inp.y;
+
+  document.getElementById("summary").innerHTML =
+    "Error term <span class='accent'>A2 − y = " + fmt(r.err) + "</span> drives both gradients. " +
+    "If A2 is too low for y = 1, the error is negative, so W2 moves <b>up</b> along F (W2 − α·negative) and the next prediction rises. " +
+    "With a mini-batch of m images, F becomes 4×m and (A2−y) becomes 1×m, but ∂L/∂W2 stays <b>1×4</b> — always matching W2.";
+}
+
+function setY(v) {
+  state.y = v;
+  document.getElementById("y0").className = v === 0 ? "active" : "";
+  document.getElementById("y1").className = v === 1 ? "active" : "";
+  render();
+}
+
+document.getElementById("y0").addEventListener("click", function () { setY(0); });
+document.getElementById("y1").addEventListener("click", function () { setY(1); });
+document.getElementById("prev").addEventListener("click", function () { if (state.step > 0) state.step--; render(); });
+document.getElementById("next").addEventListener("click", function () { if (state.step < 7) state.step++; render(); });
+document.getElementById("all").addEventListener("click", function () { state.step = 7; render(); });
+document.getElementById("reset").addEventListener("click", function () {
+  var i;
+  for (i = 0; i < 4; i++) {
+    document.getElementById("f" + i).value = DEFAULTS.F[i];
+    document.getElementById("w" + i).value = DEFAULTS.W[i];
+  }
+  document.getElementById("b2").value = DEFAULTS.b2;
+  document.getElementById("lr").value = DEFAULTS.lr;
+  setY(1);
+  state.step = 0;
+  render();
+});
+document.getElementById("apply").addEventListener("click", function () {
+  var inp = readInputs();
+  var r = compute(inp);
+  var i;
+  for (i = 0; i < 4; i++) document.getElementById("w" + i).value = r.Wnew[i].toFixed(4);
+  document.getElementById("b2").value = r.bnew.toFixed(4);
+  state.step = 7;
+  render();
+  document.getElementById("updateNote").innerHTML =
+    "Update applied: W2 = [" + r.Wnew.map(function (w) { return fmtu(w); }).join(", ") + "], b2 = " + fmtu(r.bnew) +
+    ". Loss " + fmtu(r.loss) + " → " + fmtu(r.lossNew) + ". Press again to take another step.";
+});
+["f0","f1","f2","f3","w0","w1","w2","w3","b2","lr"].forEach(function (id) {
+  document.getElementById(id).addEventListener("input", render);
+});
+render();
+</script>
+</body>
+</html>

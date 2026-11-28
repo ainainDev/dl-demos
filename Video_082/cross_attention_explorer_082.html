@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 82 — Cross-Attention Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--mut:#94a3b8}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+  .wrap{max-width:920px;margin:0 auto;padding:20px 16px 40px}
+  h1{font-size:22px;margin:0 0 6px}
+  .sub{color:var(--mut);font-size:14px;margin:0 0 16px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:10px;padding:16px;margin:14px 0}
+  .card h2{font-size:16px;margin:0 0 10px}
+  .btns{display:flex;flex-wrap:wrap;gap:8px}
+  button{background:#1e293b;color:var(--txt);border:1px solid #334155;border-radius:8px;padding:8px 14px;font-size:14px;cursor:pointer}
+  button.active{background:var(--acc);color:#0f172a;border-color:var(--acc);font-weight:700}
+  button:hover{border-color:var(--acc)}
+  .bar-row{display:grid;grid-template-columns:110px 1fr 70px;gap:10px;align-items:center;margin:8px 0;font-size:14px}
+  .bar-track{background:#1e293b;border-radius:6px;height:22px;overflow:hidden}
+  .bar-fill{background:var(--acc);height:100%}
+  .bar-fill.top{background:var(--good)}
+  table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0}
+  th,td{border:1px solid #334155;padding:6px 8px;text-align:center}
+  th{background:#1e293b}
+  td.sel{background:#164e63;font-weight:700}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+  .note{color:var(--mut);font-size:13px}
+  .ok{color:var(--good);font-weight:700}
+  label{font-size:14px}
+  input[type=checkbox]{width:16px;height:16px;vertical-align:middle}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 82 — Cross-Attention Explorer</h1>
+  <p class="sub">Queries come from the decoder (output) sequence. Keys and values come from the encoder (input) sequence. Pick a decoder word and watch where it attends. Toy vectors are illustrative stand-ins that make the alignments from the video visible — they are not trained representations.</p>
+
+  <div class="card">
+    <h2>1. Pick a decoder word (the query)</h2>
+    <div class="btns" id="decBtns"></div>
+    <p class="note" style="margin-top:10px">Encoder (input) sentence: <strong>"I like eating icecream"</strong> — these words supply the keys and values. Changing the decoder word changes only the query.</p>
+    <label><input type="checkbox" id="scaleToggle" checked> Scale scores by 1 / sqrt(d<sub>k</sub>) (d<sub>k</sub> = 4, so divide by 2)</label>
+  </div>
+
+  <div class="card">
+    <h2>2. Attention weights over encoder words</h2>
+    <div id="bars"></div>
+    <p class="mono" id="sumLine"></p>
+  </div>
+
+  <div class="card">
+    <h2>3. Weighted-sum output (mix of encoder values)</h2>
+    <p class="mono" id="outLine"></p>
+    <p class="note">Output = sum over encoder words of (weight × value vector). One output vector is produced per decoder word.</p>
+  </div>
+
+  <div class="card">
+    <h2>4. Full alignment matrix (all decoder words)</h2>
+    <div id="matrix"></div>
+    <p class="note">Expected alignments from the video: "pasand" attends to "like", "khana" attends to "eating", "icecream" attends to "icecream".</p>
+  </div>
+
+  <div class="card">
+    <h2>5. Numbers behind the selected row</h2>
+    <div id="detail"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+var ENC_WORDS = ["I", "like", "eating", "icecream"];
+var DEC_WORDS = ["icecream", "khana", "pasand"];
+var DK = 4;
+// Keys: one per encoder word (from encoder side only)
+var K = [
+  [2.0, 0.2, 0.0, 0.0],
+  [0.2, 2.0, 0.2, 0.0],
+  [0.0, 0.2, 2.0, 0.2],
+  [0.0, 0.0, 0.2, 2.0]
+];
+// Values: one per encoder word (from encoder side only)
+var V = [
+  [0.9, 0.1, 0.0],
+  [0.1, 0.9, 0.2],
+  [0.2, 0.1, 0.9],
+  [0.8, 0.7, 0.1]
+];
+// Queries: one per decoder word (from decoder side only)
+var Q = {
+  "icecream": [0.0, 0.0, 0.3, 2.0],
+  "khana":    [0.0, 0.3, 2.0, 0.2],
+  "pasand":   [0.4, 2.0, 0.3, 0.0]
+};
+
+function dot(a, b) {
+  var s = 0;
+  for (var i = 0; i < a.length; i++) { s += a[i] * b[i]; }
+  return s;
+}
+function softmax(xs) {
+  var m = Math.max.apply(null, xs);
+  var exps = xs.map(function (x) { return Math.exp(x - m); });
+  var total = exps.reduce(function (a, b) { return a + b; }, 0);
+  return exps.map(function (e) { return e / total; });
+}
+function crossAttentionRow(decWord, useScale) {
+  var q = Q[decWord];
+  var raw = K.map(function (k) { return dot(q, k); });
+  var div = useScale ? Math.sqrt(DK) : 1;
+  var scaled = raw.map(function (x) { return x / div; });
+  var weights = softmax(scaled);
+  var out = [0, 0, 0];
+  for (var j = 0; j < weights.length; j++) {
+    for (var d = 0; d < 3; d++) { out[d] += weights[j] * V[j][d]; }
+  }
+  return { q: q, raw: raw, scaled: scaled, weights: weights, out: out };
+}
+
+var selected = "pasand";
+
+function fmt(x, n) { return x.toFixed(n === undefined ? 3 : n); }
+
+function render() {
+  var useScale = document.getElementById("scaleToggle").checked;
+  // Buttons
+  var btns = document.getElementById("decBtns");
+  btns.innerHTML = "";
+  DEC_WORDS.forEach(function (w) {
+    var b = document.createElement("button");
+    b.textContent = w;
+    if (w === selected) { b.className = "active"; }
+    b.addEventListener("click", function () { selected = w; render(); });
+    btns.appendChild(b);
+  });
+
+  var r = crossAttentionRow(selected, useScale);
+  var maxW = Math.max.apply(null, r.weights);
+
+  // Bars
+  var bars = document.getElementById("bars");
+  bars.innerHTML = "";
+  ENC_WORDS.forEach(function (w, j) {
+    var row = document.createElement("div");
+    row.className = "bar-row";
+    var pct = (r.weights[j] * 100).toFixed(1);
+    var cls = (r.weights[j] === maxW) ? "bar-fill top" : "bar-fill";
+    row.innerHTML = "<div>" + w + "</div>" +
+      "<div class=\"bar-track\"><div class=\"" + cls + "\" style=\"width:" + pct + "%\"></div></div>" +
+      "<div class=\"mono\">" + fmt(r.weights[j]) + "</div>";
+    bars.appendChild(row);
+  });
+  var sum = r.weights.reduce(function (a, b) { return a + b; }, 0);
+  document.getElementById("sumLine").innerHTML =
+    "Row sum = " + fmt(sum, 6) + " <span class=\"ok\">(must be 1.000000)</span> &nbsp;|&nbsp; top encoder word: <strong>" +
+    ENC_WORDS[r.weights.indexOf(maxW)] + "</strong>";
+
+  document.getElementById("outLine").textContent =
+    "output(\"" + selected + "\") = [" + r.out.map(function (x) { return fmt(x); }).join(", ") + "]";
+
+  // Matrix
+  var html = "<table><tr><th>decoder \\ encoder</th>";
+  ENC_WORDS.forEach(function (w) { html += "<th>" + w + "</th>"; });
+  html += "<th>row sum</th></tr>";
+  DEC_WORDS.forEach(function (dw) {
+    var rr = crossAttentionRow(dw, useScale);
+    var rs = rr.weights.reduce(function (a, b) { return a + b; }, 0);
+    html += "<tr><th>" + dw + "</th>";
+    rr.weights.forEach(function (w) {
+      var c = (dw === selected) ? " class=\"sel\"" : "";
+      html += "<td" + c + ">" + fmt(w) + "</td>";
+    });
+    html += "<td>" + fmt(rs, 6) + "</td></tr>";
+  });
+  html += "</table>";
+  document.getElementById("matrix").innerHTML = html;
+
+  // Detail table
+  var d = "<table><tr><th>encoder word</th><th>raw score Q·K</th><th>scaled score</th><th>weight (softmax)</th><th>value vector</th></tr>";
+  ENC_WORDS.forEach(function (w, j) {
+    d += "<tr><td>" + w + "</td><td class=\"mono\">" + fmt(r.raw[j]) + "</td><td class=\"mono\">" +
+      fmt(r.scaled[j]) + "</td><td class=\"mono\">" + fmt(r.weights[j]) + "</td><td class=\"mono\">[" +
+      V[j].map(function (x) { return fmt(x, 1); }).join(", ") + "]</td></tr>";
+  });
+  d += "</table><p class=\"note\">Query for \"" + selected + "\": [" + r.q.map(function (x) { return fmt(x, 1); }).join(", ") +
+    "]. Scores are this query dotted with each encoder key; scaling divides by sqrt(d<sub>k</sub>) = 2 when enabled.</p>";
+  document.getElementById("detail").innerHTML = d;
+}
+
+document.getElementById("scaleToggle").addEventListener("change", render);
+render();
+</script>
+</body>
+</html>

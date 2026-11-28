@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 19 — Memoization Explorer</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family: system-ui, -apple-system, "Segoe UI", sans-serif; padding: 18px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: 14px; }
+  .card { background: var(--panel); border: 1px solid #1e293b; border-radius: 12px;
+          padding: 16px 18px; margin-bottom: 16px; }
+  .card h2 { font-size: 17px; margin: 0 0 10px; color: var(--accent); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  label { font-weight: 600; }
+  input[type=number] { width: 90px; padding: 8px 10px; font-size: 16px;
+    background: var(--bg); color: var(--text); border: 1px solid #334155; border-radius: 8px; }
+  input[type=range] { flex: 1; min-width: 160px; accent-color: var(--accent); }
+  button { background: var(--accent); color: #082f49; border: 0; border-radius: 8px;
+    padding: 10px 16px; font-size: 15px; font-weight: 700; cursor: pointer; }
+  button.secondary { background: transparent; color: var(--accent);
+    border: 1px solid var(--accent); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  @media (max-width: 640px) { .cols { grid-template-columns: 1fr; } }
+  .box { border: 1px solid #334155; border-radius: 10px; padding: 12px; }
+  .box.naive { border-color: var(--bad); }
+  .box.memo { border-color: var(--good); }
+  .box h3 { margin: 0 0 6px; font-size: 15px; }
+  .box.naive h3 { color: var(--bad); }
+  .box.memo h3 { color: var(--good); }
+  .big { font-size: 26px; font-weight: 800; }
+  .stat { font-size: 14px; line-height: 1.7; color: var(--text); }
+  .stat b { color: var(--warn); }
+  .note { color: var(--muted); font-size: 13px; margin-top: 10px; line-height: 1.5; }
+  code { background: #1e293b; padding: 1px 6px; border-radius: 5px; font-size: 13px; }
+  .bp { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 8px; }
+  .layer { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .node { border: 2px solid var(--accent); border-radius: 50%; width: 74px; height: 74px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-weight: 700; background: var(--bg); font-size: 14px; }
+  .node small { font-weight: 400; color: var(--muted); font-size: 11px; }
+  .node.hl1 { border-color: var(--good); box-shadow: 0 0 0 3px rgba(74,222,128,.35); }
+  .node.hl2 { border-color: var(--warn); box-shadow: 0 0 0 3px rgba(251,191,36,.35); }
+  .node.hlL { border-color: var(--bad); box-shadow: 0 0 0 3px rgba(244,63,94,.35); }
+  .arrow { color: var(--muted); font-size: 18px; line-height: 1; }
+  .stored { border: 2px dashed var(--warn); border-radius: 10px; padding: 8px 12px;
+    font-size: 14px; text-align: center; margin-top: 10px; }
+  .stored b { color: var(--warn); }
+  .log { font-size: 14px; line-height: 1.8; margin-top: 10px; min-height: 24px; }
+  .log .p1 { color: var(--good); }
+  .log .p2 { color: var(--warn); }
+  .log .reuse { color: var(--accent); font-weight: 700; }
+  .foot { color: var(--muted); font-size: 13px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<h1>Memoization Explorer — Day 19</h1>
+<p class="sub">Backpropagation is the chain rule applied with memoization: compute once, store it, reuse it.</p>
+
+<div class="card">
+  <h2>Part 1 — Fibonacci: naive vs memoized</h2>
+  <div class="row">
+    <label for="n">n =</label>
+    <input type="range" id="nRange" min="0" max="40" value="5">
+    <input type="number" id="nInput" min="0" max="40" value="5">
+    <button id="runBtn">Compute fib(n)</button>
+  </div>
+  <div class="cols">
+    <div class="box naive">
+      <h3>Naive recursion — <code>fib(n-1) + fib(n-2)</code></h3>
+      <div class="big" id="naiveVal">—</div>
+      <div class="stat" id="naiveStats">Press Compute.</div>
+    </div>
+    <div class="box memo">
+      <h3>Memoized — dictionary <code>{0: 0, 1: 1}</code></h3>
+      <div class="big" id="memoVal">—</div>
+      <div class="stat" id="memoStats">Press Compute.</div>
+    </div>
+  </div>
+  <p class="note" id="memoNote">The video's numbers: fib(5) = 8, fib(8) = 34. Naive fib(36) takes about 17&nbsp;s and
+  fib(38) about 45&nbsp;s; memoized fib(38) returns almost instantly and even fib(120) takes barely any
+  time. Naive recursion is capped here at n = 35 so the page never freezes — the memoized version has no such problem.</p>
+</div>
+
+<div class="card">
+  <h2>Part 2 — The same trick inside backpropagation</h2>
+  <p style="margin:0 0 6px">A first-layer weight <code>w&sup1;&sup1;&#8321;&#8321;</code> reaches the loss through
+  <b>two paths</b> — via <code>o&#8322;&#8321;</code> and via <code>o&#8322;&#8322;</code>. Press the button to
+  trace them:</p>
+  <div class="bp">
+    <div class="layer"><div class="node" id="nodeL">L<small>loss</small></div></div>
+    <div class="arrow">&#8595; backwards</div>
+    <div class="layer">
+      <div class="node" id="node21">o&#8322;&#8321;<small>hidden 2</small></div>
+      <div class="node" id="node22">o&#8322;&#8322;<small>hidden 2</small></div>
+    </div>
+    <div class="arrow">&#8595; backwards</div>
+    <div class="layer"><div class="node" id="node11">o&#8321;&#8321;<small>hidden 1</small></div></div>
+    <div class="arrow">&#8595; backwards</div>
+    <div class="layer"><div class="node" id="nodeW">w&sup1;&sup1;&#8321;&#8321;<small>weight</small></div></div>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <button id="bpBtn">Compute &part;L / &part;w&sup1;&sup1;&#8321;&#8321;</button>
+    <button class="secondary" id="bpReset">Reset</button>
+  </div>
+  <div class="log" id="bpLog"></div>
+  <div class="stored" id="storedBox" style="display:none">
+    Stored: <b>&part;o&#8321;&#8321; / &part;w&sup1;&sup1;&#8321;&#8321;</b> — computed <b>once</b>,
+    reused in <b>both</b> terms. That reuse is memoization inside backpropagation.
+  </div>
+</div>
+
+<p class="foot">Key idea from the video: as networks get deeper, the same intermediate derivatives get
+recomputed again and again for different weights. Computing derivatives backwards from the output, storing
+each one, and reusing it for earlier layers is what makes training deep networks fast enough to use.</p>
+
+<script>
+"use strict";
+// Video convention: fib(0) = 1, fib(1) = 1  =>  fib(5) = 8, fib(8) = 34.
+function fibNaive(n, ctr) {
+  ctr.calls++;
+  if (n <= 1) return 1;
+  return fibNaive(n - 1, ctr) + fibNaive(n - 2, ctr);
+}
+function fibMemo(n, memo, ctr) {
+  ctr.calls++;
+  if (n in memo) { ctr.hits++; return memo[n]; }
+  ctr.computed++;
+  memo[n] = fibMemo(n - 1, memo, ctr) + fibMemo(n - 2, memo, ctr);
+  return memo[n];
+}
+
+const nRange = document.getElementById("nRange");
+const nInput = document.getElementById("nInput");
+nRange.addEventListener("input", () => { nInput.value = nRange.value; });
+nInput.addEventListener("input", () => {
+  let v = Math.max(0, Math.min(40, parseInt(nInput.value, 10) || 0));
+  nRange.value = v; nInput.value = v;
+});
+
+document.getElementById("runBtn").addEventListener("click", () => {
+  const n = parseInt(nInput.value, 10);
+  // Naive (capped at 35 to keep the page responsive)
+  if (n <= 35) {
+    const ctr = { calls: 0 };
+    const t0 = performance.now();
+    const val = fibNaive(n, ctr);
+    const ms = performance.now() - t0;
+    document.getElementById("naiveVal").textContent = "fib(" + n + ") = " + val;
+    document.getElementById("naiveStats").innerHTML =
+      "Function calls: <b>" + ctr.calls.toLocaleString() + "</b><br>" +
+      "Time: <b>" + ms.toFixed(1) + " ms</b> (in this browser)<br>" +
+      "Complexity: O(2<sup>n</sup>) — work doubles with every step";
+  } else {
+    document.getElementById("naiveVal").textContent = "too slow to run";
+    document.getElementById("naiveStats").innerHTML =
+      "Naive fib(36) takes ~17 s and fib(38) ~45 s in the video;<br>" +
+      "fib(40) would take hours, fib(50) months — so it is not run here.";
+  }
+  // Memoized
+  const memo = { 0: 1, 1: 1 };
+  const ctr2 = { calls: 0, hits: 0, computed: 0 };
+  const t1 = performance.now();
+  const val2 = fibMemo(n, memo, ctr2);
+  const ms2 = performance.now() - t1;
+  document.getElementById("memoVal").textContent = "fib(" + n + ") = " + val2;
+  document.getElementById("memoStats").innerHTML =
+    "Function calls: <b>" + ctr2.calls.toLocaleString() + "</b> (" +
+    ctr2.computed + " real computations, " + ctr2.hits + " dictionary lookups)<br>" +
+    "Time: <b>" + ms2.toFixed(2) + " ms</b><br>" +
+    "Each value computed once — even fib(120) takes barely any time";
+});
+
+// Backprop reuse demo
+const bpLog = document.getElementById("bpLog");
+const storedBox = document.getElementById("storedBox");
+function clearHL() {
+  ["nodeL", "node21", "node22", "node11", "nodeW"].forEach(id =>
+    document.getElementById(id).classList.remove("hl1", "hl2", "hlL"));
+}
+document.getElementById("bpBtn").addEventListener("click", () => {
+  clearHL();
+  bpLog.innerHTML = "";
+  storedBox.style.display = "none";
+  const steps = [
+    { ids: ["nodeL", "node21"], cls: "hl1",
+      html: "<span class='p1'>Path 1:</span> &part;L/&part;o&#8322;&#8321; &times; &part;o&#8322;&#8321;/&part;o&#8321;&#8321; &times; &part;o&#8321;&#8321;/&part;w&sup1;&sup1;&#8321;&#8321; — via o&#8322;&#8321;" },
+    { ids: ["nodeL", "node22"], cls: "hl2",
+      html: "<span class='p2'>Path 2:</span> &part;L/&part;o&#8322;&#8322; &times; &part;o&#8322;&#8322;/&part;o&#8321;&#8321; &times; &part;o&#8321;&#8321;/&part;w&sup1;&sup1;&#8321;&#8321; — via o&#8322;&#8322;" },
+    { ids: ["node11", "nodeW"], cls: "hl2",
+      html: "<span class='reuse'>Reuse:</span> &part;o&#8321;&#8321;/&part;w&sup1;&sup1;&#8321;&#8321; is the SAME factor in both terms — computed once, stored, reused." },
+  ];
+  steps.forEach((s, i) => {
+    setTimeout(() => {
+      s.ids.forEach(id => document.getElementById(id).classList.add(s.cls));
+      bpLog.innerHTML += s.html + "<br>";
+      if (i === steps.length - 1) storedBox.style.display = "block";
+    }, 700 * (i + 1));
+  });
+});
+document.getElementById("bpReset").addEventListener("click", () => {
+  clearHL(); bpLog.innerHTML = ""; storedBox.style.display = "none";
+});
+// Run the default n = 5 comparison on load so the numbers are visible immediately.
+document.getElementById("runBtn").click();
+</script>
+</body>
+</html>

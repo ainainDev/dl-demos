@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 28 — ReLU Variants Explorer</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --line:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:14px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:flex-end; }
+  .ctl label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  .ctl output { color:var(--accent); font-weight:700; }
+  .seg { display:flex; gap:6px; flex-wrap:wrap; }
+  .seg button, .btn { background:#1e293b; color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:8px 14px; cursor:pointer; font-size:14px; }
+  .seg button.active { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:700; }
+  input[type=range] { width:190px; accent-color:var(--accent); }
+  .presets { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .presets button { background:#1e293b; color:var(--text); border:1px dashed var(--line);
+    border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  .presets button:hover { border-color:var(--accent); color:var(--accent); }
+  canvas { width:100%; display:block; border-radius:8px; background:#0b1220; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .stat { background:#111c33; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:20px; font-weight:700; margin-top:2px; }
+  .legend { font-size:13px; color:var(--muted); margin-top:10px; line-height:1.7; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  .note { font-size:13px; color:var(--muted); line-height:1.6; }
+  .note b { color:var(--text); }
+  .verdict { border-radius:8px; padding:10px 12px; font-size:14px; margin-bottom:12px; }
+  .verdict.dead { background:#3b0a1a; border:1px solid var(--bad); }
+  .verdict.alive { background:#052e16; border:1px solid var(--good); }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
+  th, td { border:1px solid var(--line); padding:7px 9px; text-align:left; }
+  th { background:#111c33; color:var(--text); }
+  td.hl { background:#082f49; font-weight:700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ReLU Variants Explorer — the dying ReLU problem and its four fixes</h1>
+  <p class="sub">Day 28 · CampusX 100 Days of Deep Learning · Leaky ReLU · Parametric ReLU · ELU · SELU</p>
+
+  <div class="card">
+    <div class="controls">
+      <div class="ctl"><label>Activation</label>
+        <div class="seg" id="fnSeg">
+          <button data-f="relu" class="active">ReLU</button>
+          <button data-f="leaky">Leaky</button>
+          <button data-f="prelu">PReLU</button>
+          <button data-f="elu">ELU</button>
+          <button data-f="selu">SELU</button>
+        </div>
+      </div>
+      <div class="ctl"><label>Probe input z <output id="zOut">-2.00</output></label>
+        <input type="range" id="zprobe" min="-5" max="5" step="0.1" value="-2">
+      </div>
+      <div class="ctl"><label id="alphaLabel">α (negative slope) <output id="aOut">0.25</output></label>
+        <input type="range" id="alpha" min="0.01" max="1" step="0.01" value="0.25">
+      </div>
+      <div class="ctl"><label>λ (SELU scale) <output id="lOut">1.05</output></label>
+        <input type="range" id="lambda" min="1" max="1.2" step="0.01" value="1.05">
+      </div>
+    </div>
+    <div class="presets">
+      <span style="color:var(--muted);font-size:13px;align-self:center;">Video presets:</span>
+      <button data-preset="dead">z = −100 — the video's dead neuron</button>
+      <button data-preset="leaky001">Leaky ReLU — slope 0.01</button>
+      <button data-preset="elu02">ELU — α = 0.2 (code example)</button>
+      <button data-preset="pos">z = +2 — healthy neuron</button>
+    </div>
+    <p class="note" style="margin:10px 0 0">Notes: Leaky ReLU's 0.01 is <b>fixed</b> (chosen experimentally) — the α slider applies to PReLU and ELU.
+      PReLU's α is <b>learned</b> in training; ELU's α is generally <b>0.1–0.3</b>; SELU's λ and α are <b>fixed experimentally</b>, not learned
+      (illustrative standard α = 1.67 is used for SELU's curve).</p>
+  </div>
+
+  <div class="card">
+    <div class="verdict dead" id="verdict"></div>
+    <canvas id="plot" width="920" height="430"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:#38bdf8"></i>f(z) — activation</span> &nbsp;
+      <span><i class="dot" style="background:#fbbf24"></i>f′(z) — derivative (gradient factor)</span> &nbsp;
+      <span><i class="dot" style="background:#e2e8f0"></i>Probe point at current z</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><div class="k">Selected activation</div><div class="v" id="stFn">ReLU</div></div>
+      <div class="stat"><div class="k">f(z) at probe</div><div class="v" id="stF">0.00</div></div>
+      <div class="stat"><div class="k">f′(z) at probe</div><div class="v" id="stD">0.00</div></div>
+      <div class="stat"><div class="k">Gradient to weights</div><div class="v" id="stG">0 (dead)</div></div>
+      <div class="stat"><div class="k">f(−100) — video example</div><div class="v" id="stDead">0.00</div></div>
+      <div class="stat"><div class="k">f′(−100)</div><div class="v" id="stDeadD">0.00</div></div>
+    </div>
+    <table id="cmpTable">
+      <thead><tr><th>Activation</th><th>f(z) at probe</th><th>f′(z) at probe</th><th>f(−100)</th><th>f′(−100)</th><th>Can it die?</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="note" style="margin:12px 0 0">The chain rule is <b>∂L/∂w = (∂L/∂ŷ)·(∂ŷ/∂a)·(∂a/∂z)·(∂z/∂w)</b>. If <b>∂a/∂z = f′(z) = 0</b>,
+      the whole product is 0 — weights never update and the neuron stays dead forever. Every variant keeps f′(z) &gt; 0 for z &lt; 0,
+      so a small gradient always flows. Drag z negative with ReLU selected to see the dead zone; then switch to any variant.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- activation functions, exactly as in notes_028 formulas ----
+function relu(x){ return Math.max(0, x); }
+function reluD(x){ return x > 0 ? 1 : 0; }
+function leaky(x){ return x > 0 ? x : 0.01 * x; }
+function leakyD(x){ return x > 0 ? 1 : 0.01; }
+function prelu(x, a){ return x > 0 ? x : a * x; }
+function preluD(x, a){ return x > 0 ? 1 : a; }
+function elu(x, a){ return x > 0 ? x : a * (Math.exp(x) - 1); }
+function eluD(x, a){ return x > 0 ? 1 : elu(x, a) + a; }
+var SELU_ALPHA = 1.67; // illustrative standard constant (fixed, not learned)
+function selu(x, lam){ return lam * (x > 0 ? x : SELU_ALPHA * (Math.exp(x) - 1)); }
+function seluD(x, lam){ return lam * (x > 0 ? 1 : SELU_ALPHA * Math.exp(x)); }
+
+var FNS = {
+  relu:  { label:"ReLU",  f:function(x,a,l){return relu(x);},     d:function(x,a,l){return reluD(x);} },
+  leaky: { label:"Leaky ReLU (0.01x)", f:function(x,a,l){return leaky(x);}, d:function(x,a,l){return leakyD(x);} },
+  prelu: { label:"PReLU (αx, learned)", f:function(x,a,l){return prelu(x,a);}, d:function(x,a,l){return preluD(x,a);} },
+  elu:   { label:"ELU α(eˣ−1)", f:function(x,a,l){return elu(x,a);}, d:function(x,a,l){return eluD(x,a);} },
+  selu:  { label:"SELU λ·ELU (self-normalizing)", f:function(x,a,l){return selu(x,l);}, d:function(x,a,l){return seluD(x,l);} }
+};
+
+var state = { fn:"relu", z:-2, alpha:0.25, lambda:1.05 };
+
+function fmt(v){ if (Math.abs(v) < 0.00005) v = 0; return v.toFixed(2); }
+function fmtD(v){ if (Math.abs(v) < 0.00005) v = 0; return v.toFixed(3).replace(/0+$/,"").replace(/\.$/,".0"); }
+
+function draw(){
+  var cv = document.getElementById("plot");
+  var ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height;
+  ctx.clearRect(0,0,W,H);
+  var X0 = -5, X1 = 5, Y0 = -2.2, Y1 = 5.4;
+  function px(x){ return (x - X0) / (X1 - X0) * W; }
+  function py(y){ return H - (y - Y0) / (Y1 - Y0) * H; }
+  // grid
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  for (var gx = -5; gx <= 5; gx += 1){ ctx.beginPath(); ctx.moveTo(px(gx),0); ctx.lineTo(px(gx),H); ctx.stroke(); }
+  for (var gy = -2; gy <= 5; gy += 1){ ctx.beginPath(); ctx.moveTo(0,py(gy)); ctx.lineTo(W,py(gy)); ctx.stroke(); }
+  // axes
+  ctx.strokeStyle = "#64748b"; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(0,py(0)); ctx.lineTo(W,py(0)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(px(0),0); ctx.lineTo(px(0),H); ctx.stroke();
+  ctx.fillStyle = "#94a3b8"; ctx.font = "12px system-ui";
+  ctx.fillText("z", W-16, py(0)-8);
+  ctx.fillText("f(z) / f′(z)", 8, 16);
+  var fn = FNS[state.fn];
+  // derivative curve (amber)
+  ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 2; ctx.beginPath();
+  var started = false;
+  for (var i = 0; i <= 400; i++){
+    var x = X0 + (X1-X0)*i/400;
+    var dv = fn.d(x, state.alpha, state.lambda);
+    var cx = px(x), cy = py(Math.max(Y0, Math.min(Y1, dv)));
+    if (!started){ ctx.moveTo(cx,cy); started = true; } else ctx.lineTo(cx,cy);
+  }
+  ctx.stroke();
+  // activation curve (blue)
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.6; ctx.beginPath();
+  started = false;
+  for (var j = 0; j <= 400; j++){
+    var x2 = X0 + (X1-X0)*j/400;
+    var fv = fn.f(x2, state.alpha, state.lambda);
+    var cx2 = px(x2), cy2 = py(Math.max(Y0, Math.min(Y1, fv)));
+    if (!started){ ctx.moveTo(cx2,cy2); started = true; } else ctx.lineTo(cx2,cy2);
+  }
+  ctx.stroke();
+  // probe marker
+  var pz = state.z;
+  var pf = fn.f(pz, state.alpha, state.lambda);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.beginPath(); ctx.arc(px(pz), py(Math.max(Y0, Math.min(Y1, pf))), 5, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = "#e2e8f0"; ctx.font = "13px system-ui";
+  ctx.fillText("z = " + state.z.toFixed(1), Math.min(W-70, px(pz)+10), Math.max(16, py(Math.max(Y0, Math.min(Y1, pf)))-10));
+}
+
+function render(){
+  var fn = FNS[state.fn];
+  var fz = fn.f(state.z, state.alpha, state.lambda);
+  var dz = fn.d(state.z, state.alpha, state.lambda);
+  var fDead = fn.f(-100, state.alpha, state.lambda);
+  var dDead = fn.d(-100, state.alpha, state.lambda);
+  document.getElementById("stFn").textContent = fn.label;
+  document.getElementById("stF").textContent = fmt(fz);
+  document.getElementById("stD").textContent = fmtD(dz);
+  document.getElementById("stG").textContent = dz === 0 ? "0 (dead)" : "flows (×" + fmtD(dz) + ")";
+  document.getElementById("stDead").textContent = fmt(fDead);
+  document.getElementById("stDeadD").textContent = fmtD(dDead);
+  document.getElementById("zOut").textContent = state.z.toFixed(2);
+  document.getElementById("aOut").textContent = state.alpha.toFixed(2);
+  document.getElementById("lOut").textContent = state.lambda.toFixed(2);
+  var v = document.getElementById("verdict");
+  if (dz === 0){
+    v.className = "verdict dead";
+    v.innerHTML = "<b>Dead neuron.</b> At z = " + state.z.toFixed(1) + ", f′(z) = 0, so ∂L/∂w = 0 — the weights never update and this neuron stays dead forever.";
+  } else if (state.z <= 0){
+    v.className = "verdict alive";
+    v.innerHTML = "<b>Alive.</b> At z = " + state.z.toFixed(1) + ", f′(z) = " + fmtD(dz) + " &gt; 0 — a small gradient still flows, so the weights keep updating. No dying ReLU problem.";
+  } else {
+    v.className = "verdict alive";
+    v.innerHTML = "<b>Healthy.</b> At z = " + state.z.toFixed(1) + " (positive side), f′(z) = " + fmtD(dz) + " — full gradient flows, exactly like ReLU.";
+  }
+  // comparison table
+  var tbody = document.querySelector("#cmpTable tbody");
+  tbody.innerHTML = "";
+  ["relu","leaky","prelu","elu","selu"].forEach(function(k){
+    var g = FNS[k];
+    var tr = document.createElement("tr");
+    var cells = [g.label, fmt(g.f(state.z, state.alpha, state.lambda)), fmtD(g.d(state.z, state.alpha, state.lambda)),
+                 fmt(g.f(-100, state.alpha, state.lambda)), fmtD(g.d(-100, state.alpha, state.lambda)),
+                 g.d(-100, state.alpha, state.lambda) === 0 ? "Yes — dies" : "No"];
+    cells.forEach(function(c, ci){
+      var td = document.createElement("td");
+      td.textContent = c;
+      if (k === state.fn) td.className = "hl";
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  draw();
+}
+
+document.getElementById("fnSeg").addEventListener("click", function(e){
+  var b = e.target.closest("button"); if (!b) return;
+  state.fn = b.getAttribute("data-f");
+  Array.prototype.forEach.call(this.querySelectorAll("button"), function(x){ x.classList.toggle("active", x === b); });
+  render();
+});
+document.getElementById("zprobe").addEventListener("input", function(){ state.z = parseFloat(this.value); render(); });
+document.getElementById("alpha").addEventListener("input", function(){ state.alpha = parseFloat(this.value); render(); });
+document.getElementById("lambda").addEventListener("input", function(){ state.lambda = parseFloat(this.value); render(); });
+
+function setControls(){
+  document.getElementById("zprobe").value = state.z;
+  document.getElementById("alpha").value = state.alpha;
+  document.getElementById("lambda").value = state.lambda;
+  Array.prototype.forEach.call(document.querySelectorAll("#fnSeg button"), function(x){
+    x.classList.toggle("active", x.getAttribute("data-f") === state.fn);
+  });
+}
+
+document.querySelector(".presets").addEventListener("click", function(e){
+  var b = e.target.closest("button"); if (!b) return;
+  var p = b.getAttribute("data-preset");
+  if (p === "dead"){ state.fn = "relu"; state.z = -5; }
+  if (p === "leaky001"){ state.fn = "leaky"; state.z = -2; }
+  if (p === "elu02"){ state.fn = "elu"; state.alpha = 0.2; state.z = -2; }
+  if (p === "pos"){ state.z = 2; }
+  setControls(); render();
+});
+
+render();
+</script>
+</body>
+</html>

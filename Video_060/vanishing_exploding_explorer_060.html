@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 60 — Vanishing vs Exploding Gradients Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--line:#1e293b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+  .wrap{max-width:980px;margin:0 auto;padding:24px 18px 40px}
+  h1{font-size:24px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 16px;font-size:15px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0}
+  .card h2{font-size:16px;margin:0 0 10px}
+  .row{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+  label{font-size:14px;color:var(--mut)}
+  input[type=range]{width:280px;max-width:100%}
+  input[type=number]{background:#111827;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:15px;width:110px}
+  button{background:#0ea5e9;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer}
+  button.secondary{background:#1e293b;color:var(--txt);border:1px solid var(--line)}
+  .formula{background:#020617;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;overflow-x:auto;white-space:nowrap}
+  table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:#111827;color:var(--txt)}
+  td{color:var(--txt)}
+  .mut{color:var(--mut)}
+  .barwrap{background:#1e293b;border-radius:6px;height:16px;position:relative;min-width:160px;flex:1}
+  .bar{position:absolute;top:0;bottom:0;border-radius:6px}
+  .pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;border:1px solid var(--line)}
+  .van{color:var(--bad);border-color:var(--bad)}
+  .exp{color:#c084fc;border-color:#c084fc}
+  .ok{color:var(--good);border-color:var(--good)}
+  .note{font-size:13.5px;color:var(--mut)}
+  .warn{color:var(--warn)}
+  code{background:#020617;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:13px}
+  .big{font-size:20px;font-weight:bold}
+  canvas{width:100%;height:220px;background:#020617;border:1px solid var(--line);border-radius:8px}
+  .toggle{display:flex;gap:8px;align-items:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 60 — Vanishing vs exploding gradients, explored live</h1>
+  <p class="sub">In BPTT the gradient for a distant timestep is a product of one factor per timestep: ∂o<sub>t</sub>/∂o<sub>t−1</sub> = f′(z<sub>t</sub>) · W<sub>hh</sub>. For tanh, 0 &lt; f′(z) ≤ 1. Drag the factor and the chain length T and watch factor<sup>T</sup> collapse to zero, stay at 1, or explode — then try gradient clipping on the exploding case.</p>
+
+  <div class="card">
+    <h2>1 · Set the per-step factor and the chain length</h2>
+    <div class="row">
+      <span><label for="factorRange">Per-step factor (f′(z) · W<sub>hh</sub>): </label><input id="factorRange" type="range" min="0.5" max="1.5" step="0.01" value="0.5"></span>
+      <span><label for="factorNum">value </label><input id="factorNum" type="number" min="0.5" max="1.5" step="0.01" value="0.5"></span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <span><label for="tRange">Timesteps T: </label><input id="tRange" type="range" min="1" max="150" step="1" value="100"></span>
+      <span><label for="tNum">value </label><input id="tNum" type="number" min="1" max="150" step="1" value="100"></span>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button type="button" class="secondary" data-preset="0.5">Preset 0.5 (vanishing)</button>
+      <button type="button" class="secondary" data-preset="0.9">Preset 0.9</button>
+      <button type="button" class="secondary" data-preset="1">Preset 1.0 (identity)</button>
+      <button type="button" class="secondary" data-preset="1.1">Preset 1.1</button>
+      <button type="button" class="secondary" data-preset="1.5">Preset 1.5 (exploding)</button>
+    </div>
+    <p class="note">Toy model from the video: a single hidden unit with scalar weights W<sub>xh</sub>, W<sub>hh</sub>, W<sub>hy</sub>, and a 100-timestep chain. Factor below 1 → vanishing; factor exactly 1 → unchanged (identity-matrix intuition); factor above 1 → exploding.</p>
+  </div>
+
+  <div class="card">
+    <h2>2 · Result: factor<sup>T</sup></h2>
+    <div class="formula" id="formulaLine">0.5<sup>100</sup> = 7.8886e-31</div>
+    <p style="margin:12px 0 6px"><span class="big" id="resultVal">7.8886e-31</span> &nbsp;<span id="regimePill" class="pill van">Vanishing — long-term term dies</span></p>
+    <p class="note" id="resultNote">Effectively zero: the distant word contributes nothing to the gradient, so the RNN cannot learn the long-term dependency (“I don't understand ___” needs “Marathi” from far earlier).</p>
+    <canvas id="chart" width="920" height="220"></canvas>
+    <p class="note">Curve: factor<sup>k</sup> for k = 0..T on a log scale (vertical axis). The dot marks k = T. Try factor = 1: the line stays flat at 1 for every T.</p>
+  </div>
+
+  <div class="card">
+    <h2>3 · Short-term vs long-term contribution</h2>
+    <p class="note">The gradient is a sum of terms, one per timestep. The most recent term (short-term, through o<sub>T</sub>) has passed through almost no factors; the oldest term (long-term, through o<sub>1</sub>) has passed through all T − 1 factors. Below, both are shown relative to a starting size of 1.</p>
+    <table>
+      <tr><th>Term</th><th>Factors passed</th><th>Relative size</th><th>Bar (log-scaled)</th></tr>
+      <tr><td>Short-term (through o<sub>T</sub>)</td><td>≈ 1</td><td id="shortVal">0.5</td><td><div class="barwrap"><div class="bar" id="shortBar" style="left:0%;width:50%;background:#38bdf8"></div></div></td></tr>
+      <tr><td>Long-term (through o<sub>1</sub>)</td><td>T − 1</td><td id="longVal">7.8886e-31</td><td><div class="barwrap"><div class="bar" id="longBar" style="left:0%;width:2%;background:#f43f5e"></div></div></td></tr>
+    </table>
+    <p class="note" id="dominanceNote">With factor below 1, the short-term term dominates completely — the output ends up influenced by recent inputs only.</p>
+  </div>
+
+  <div class="card">
+    <h2>4 · Gradient clipping (the exploding-gradient fix)</h2>
+    <div class="row">
+      <span class="toggle"><input id="clipToggle" type="checkbox"> <label for="clipToggle">Enable gradient clipping</label></span>
+      <span><label for="gmaxNum">g<sub>max</sub> (cap): </label><input id="gmaxNum" type="number" min="0.1" max="1000" step="0.1" value="1"></span>
+    </div>
+    <div class="formula" style="margin-top:10px">g ← min(g, g<sub>max</sub>) &nbsp;&nbsp;·&nbsp;&nbsp; or by norm: ‖g‖ ≤ g<sub>max</sub> &nbsp;&nbsp;·&nbsp;&nbsp; Keras: <code>clipvalue</code> / <code>clipnorm</code> on the optimizer</div>
+    <table>
+      <tr><th>Gradient</th><th>Value</th></tr>
+      <tr><td>Raw gradient (long-term term, factor<sup>T</sup>)</td><td id="rawGrad">7.8886e-31</td></tr>
+      <tr><td>After clipping</td><td id="clippedGrad">7.8886e-31 (clipping off)</td></tr>
+    </table>
+    <p class="note" id="clipNote">Clipping only matters when the gradient explodes. Set factor = 1.5 and T = 100, then turn clipping on: the raw gradient (≈ 4.1e17) is capped at g<sub>max</sub>, so the weights no longer blow up and training can continue. Clipping does not fix vanishing — a vanished gradient stays vanished.</p>
+  </div>
+
+  <p class="note">Numbers to check: 0.5<sup>100</sup> ≈ 7.9e-31 (vanishing), 1.5<sup>100</sup> ≈ 4.1e17 (exploding), 1.0<sup>T</sup> = 1 for every T. The three mitigations for vanishing from the video: a different activation (ReLU's derivative is not confined to (0, 1)), better initialisation (identity matrix for W<sub>hh</sub>), or skip connections. The real fix is architectural — LSTM, next video (Day 61).</p>
+</div>
+
+<script>
+"use strict";
+function fmtSci(x) {
+  if (x === 0) { return "0"; }
+  if (!isFinite(x)) { return "Infinity"; }
+  var ax = Math.abs(x);
+  if (ax >= 1e-4 && ax < 1e6) {
+    return String(Math.round(x * 1e6) / 1e6);
+  }
+  var parts = x.toExponential(4).split("e");
+  return parts[0] + "e" + parseInt(parts[1], 10);
+}
+function powFactor(f, t) {
+  // Use Math.pow; guard overflow to Infinity explicitly for display.
+  var v = Math.pow(f, t);
+  return v;
+}
+function logBarPct(x) {
+  // Map value to 2..100% on a log10 scale clamped to [-32, 18].
+  if (!isFinite(x) || x > 1e18) { return 100; }
+  if (x <= 0) { return 2; }
+  var l = Math.log10(x);
+  if (l < -32) { l = -32; }
+  if (l > 18) { l = 18; }
+  return 2 + (l + 32) / 50 * 98;
+}
+function regime(f) {
+  if (f < 0.999) { return "van"; }
+  if (f > 1.001) { return "exp"; }
+  return "ok";
+}
+function drawChart(f, T) {
+  var canvas = document.getElementById("chart");
+  var ctx = canvas.getContext("2d");
+  var W = canvas.width;
+  var H = canvas.height;
+  ctx.fillStyle = "#020617";
+  ctx.fillRect(0, 0, W, H);
+  var padL = 70;
+  var padR = 20;
+  var padT = 18;
+  var padB = 32;
+  var plotW = W - padL - padR;
+  var plotH = H - padT - padB;
+  var logMin = -32;
+  var logMax = 19;
+  function xFor(k) { return padL + plotW * k / Math.max(T, 1); }
+  function yForLog(l) {
+    if (l < logMin) { l = logMin; }
+    if (l > logMax) { l = logMax; }
+    return padT + plotH * (logMax - l) / (logMax - logMin);
+  }
+  // grid + y labels
+  ctx.strokeStyle = "#1e293b";
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.lineWidth = 1;
+  var ticks = [-30, -20, -10, 0, 10, 18];
+  for (var i = 0; i < ticks.length; i++) {
+    var y = yForLog(ticks[i]);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.stroke();
+    ctx.fillText("1e" + ticks[i], 8, y + 4);
+  }
+  // y = 1 line
+  var y1 = yForLog(0);
+  ctx.strokeStyle = "#64748b";
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  ctx.moveTo(padL, y1);
+  ctx.lineTo(padL + plotW, y1);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#94a3b8";
+  ctx.fillText("= 1", padL + plotW - 28, y1 - 6);
+  // x labels
+  ctx.fillText("k = 0", padL, H - 10);
+  var tLabel = "k = T = " + T;
+  ctx.fillText(tLabel, padL + plotW - ctx.measureText(tLabel).width, H - 10);
+  // curve
+  var reg = regime(f);
+  var col = reg === "van" ? "#f43f5e" : (reg === "exp" ? "#c084fc" : "#4ade80");
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  var steps = Math.max(T, 2);
+  for (var s = 0; s <= steps; s++) {
+    var k = T * s / steps;
+    var v = Math.pow(f, k);
+    var l = (v > 0 && isFinite(v)) ? Math.log10(v) : (v === 0 ? logMin : logMax);
+    var x = xFor(k);
+    var y2 = yForLog(l);
+    if (s === 0) { ctx.moveTo(x, y2); } else { ctx.lineTo(x, y2); }
+  }
+  ctx.stroke();
+  // endpoint dot
+  var endV = Math.pow(f, T);
+  var endL = (endV > 0 && isFinite(endV)) ? Math.log10(endV) : (endV === 0 ? logMin : logMax);
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.arc(xFor(T), yForLog(endL), 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+}
+function update() {
+  var f = parseFloat(document.getElementById("factorNum").value);
+  var T = parseInt(document.getElementById("tNum").value, 10);
+  if (isNaN(f)) { f = 0.5; }
+  if (isNaN(T) || T < 1) { T = 1; }
+  if (f < 0.5) { f = 0.5; }
+  if (f > 1.5) { f = 1.5; }
+  if (T > 150) { T = 150; }
+  var val = powFactor(f, T);
+  var shortVal = powFactor(f, 1);
+  var reg = regime(f);
+  document.getElementById("formulaLine").innerHTML = f + "<sup>" + T + "</sup> = " + fmtSci(val);
+  document.getElementById("resultVal").textContent = fmtSci(val);
+  var pill = document.getElementById("regimePill");
+  var note = document.getElementById("resultNote");
+  if (reg === "van") {
+    pill.className = "pill van";
+    pill.textContent = "Vanishing — long-term term dies";
+    note.textContent = "Effectively zero: the distant word contributes nothing to the gradient, so the RNN cannot learn the long-term dependency (“I don't understand ___” needs “Marathi” from far earlier). The bigger T, the worse it gets.";
+  } else if (reg === "exp") {
+    pill.className = "pill exp";
+    pill.textContent = "Exploding — gradient blows up";
+    note.textContent = "Effectively infinite: the long-term term dominates everything, gradients and then weights blow up, and training stops entirely. Try gradient clipping in section 4.";
+  } else {
+    pill.className = "pill ok";
+    pill.textContent = "Stable — factor = 1 (identity)";
+    note.textContent = "Factor exactly 1 stays 1 for every T: multiplying by the identity does no damage. This is the intuition behind identity-matrix initialisation for W_hh.";
+  }
+  document.getElementById("shortVal").textContent = fmtSci(shortVal);
+  document.getElementById("longVal").textContent = fmtSci(val);
+  document.getElementById("shortBar").style.width = logBarPct(shortVal) + "%";
+  document.getElementById("longBar").style.width = logBarPct(val) + "%";
+  document.getElementById("longBar").style.background = reg === "exp" ? "#c084fc" : (reg === "ok" ? "#4ade80" : "#f43f5e");
+  var dom = document.getElementById("dominanceNote");
+  if (reg === "van") {
+    dom.textContent = "With factor below 1, the short-term term dominates completely — the output ends up influenced by recent inputs only.";
+  } else if (reg === "exp") {
+    dom.textContent = "With factor above 1, the long-term term dominates everything — its domination is all you see in the calculation, and training stops.";
+  } else {
+    dom.textContent = "With factor exactly 1, short-term and long-term terms stay comparable — distant inputs can still influence the output.";
+  }
+  // clipping
+  var clipOn = document.getElementById("clipToggle").checked;
+  var gmax = parseFloat(document.getElementById("gmaxNum").value);
+  if (isNaN(gmax) || gmax <= 0) { gmax = 1; }
+  document.getElementById("rawGrad").textContent = fmtSci(val);
+  var clippedEl = document.getElementById("clippedGrad");
+  if (!clipOn) {
+    clippedEl.textContent = fmtSci(val) + " (clipping off)";
+  } else {
+    var clipped = Math.min(val, gmax);
+    if (val > gmax) {
+      clippedEl.textContent = fmtSci(clipped) + " — capped at g_max = " + gmax + " (was " + fmtSci(val) + ")";
+    } else {
+      clippedEl.textContent = fmtSci(clipped) + " — below the cap, unchanged";
+    }
+  }
+  drawChart(f, T);
+}
+function syncFromRange() {
+  document.getElementById("factorNum").value = document.getElementById("factorRange").value;
+  document.getElementById("tNum").value = document.getElementById("tRange").value;
+  update();
+}
+function syncFromNum() {
+  document.getElementById("factorRange").value = document.getElementById("factorNum").value;
+  document.getElementById("tRange").value = document.getElementById("tNum").value;
+  update();
+}
+function init() {
+  document.getElementById("factorRange").addEventListener("input", syncFromRange);
+  document.getElementById("tRange").addEventListener("input", syncFromRange);
+  document.getElementById("factorNum").addEventListener("input", syncFromNum);
+  document.getElementById("tNum").addEventListener("input", syncFromNum);
+  document.getElementById("clipToggle").addEventListener("change", update);
+  document.getElementById("gmaxNum").addEventListener("input", update);
+  var btns = document.querySelectorAll("[data-preset]");
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].addEventListener("click", function () {
+      var v = this.getAttribute("data-preset");
+      document.getElementById("factorNum").value = v;
+      document.getElementById("factorRange").value = v;
+      update();
+    });
+  }
+  update();
+}
+document.addEventListener("DOMContentLoaded", init);
+</script>
+</body>
+</html>

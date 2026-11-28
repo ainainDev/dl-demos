@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backward Rules Explorer — Day 48</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:20px}
+  h1{font-size:20px;color:#38bdf8;margin:0 0 6px}
+  p{color:#94a3b8;font-size:14px;line-height:1.5;max-width:900px}
+  .row{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px}
+  .card{background:#0b1220;border:1px solid #38bdf8;border-radius:10px;padding:14px;min-width:240px}
+  .card h3{margin:0 0 10px;font-size:14px;color:#38bdf8}
+  table{border-collapse:collapse}
+  td{border:1px solid #38bdf8;padding:2px;text-align:center}
+  input{width:52px;background:#1e293b;color:#e2e8f0;border:none;text-align:center;padding:6px 2px;font-size:14px}
+  .out{width:56px;padding:8px 2px;font-size:14px;background:#1e293b;color:#e2e8f0}
+  .hl{background:#4ade80!important;color:#0b1220!important;font-weight:bold}
+  button{background:#38bdf8;color:#0b1220;border:none;border-radius:8px;padding:9px 16px;font-weight:bold;cursor:pointer;margin-top:12px}
+  .note{color:#fbbf24;font-size:13px;margin-top:8px}
+  .mono{font-family:ui-monospace,monospace;font-size:13px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>Backward Rules Explorer — CNN Backpropagation Part 2 (Day 48)</h1>
+<p>Edit the 4x4 activation A1 and the 2x2 incoming gradient dL/dP1. The explorer computes the forward max-pool result, the unpooled gradient dL/dA1 (gradient only at each window's argmax, zeros elsewhere), the ReLU mask step, the bias gradient as a sum, and the filter-gradient convolution on a 3x3 input X.</p>
+
+<div class="row">
+  <div class="card"><h3>A1 (4x4, editable)</h3><table id="a1"></table></div>
+  <div class="card"><h3>dL/dP1 (2x2, editable)</h3><table id="dp"></table></div>
+  <div class="card"><h3>P1 = maxpool(A1)</h3><table id="p1"></table><div class="note">window maxima</div></div>
+  <div class="card"><h3>dL/dA1 (unpooling)</h3><table id="da"></table><div class="note">gradient only at argmax</div></div>
+</div>
+
+<div class="row">
+  <div class="card"><h3>Z1 signs for ReLU mask (4x4, editable)</h3><table id="z1"></table></div>
+  <div class="card"><h3>dL/dZ1 = dL/dA1 * 1(Z1&gt;0)</h3><table id="dz"></table><div class="note" id="db"></div></div>
+</div>
+
+<div class="row">
+  <div class="card"><h3>X (3x3, editable)</h3><table id="xx"></table></div>
+  <div class="card"><h3>dL/dZ1 small (2x2, editable)</h3><table id="dzs"></table></div>
+  <div class="card"><h3>dL/dW1 = X * dL/dZ1</h3><table id="dw"></table><div class="mono" id="dwexp"></div></div>
+</div>
+
+<button onclick="compute()">Recompute</button>
+<button onclick="resetAll()">Reset to video example</button>
+
+<script>
+function makeTable(id, rows, cols, vals, editable){
+  var t=document.getElementById(id); t.innerHTML="";
+  for(var i=0;i<rows;i++){ var tr=document.createElement("tr");
+    for(var j=0;j<cols;j++){ var td=document.createElement("td");
+      if(editable){ var inp=document.createElement("input"); inp.type="number"; inp.step="any"; inp.value=vals[i][j]; inp.id=id+"_"+i+"_"+j; td.appendChild(inp); }
+      else { var d=document.createElement("div"); d.className="out"; d.id=id+"_"+i+"_"+j; d.textContent=vals[i][j]; td.appendChild(d); }
+      tr.appendChild(td); }
+    t.appendChild(tr); }
+}
+function read(id, rows, cols){
+  var M=[];
+  for(var i=0;i<rows;i++){ var r=[]; for(var j=0;j<cols;j++){ r.push(parseFloat(document.getElementById(id+"_"+i+"_"+j).value)||0); } M.push(r); }
+  return M;
+}
+function fmt(x){ return (Math.round(x*100)/100).toString(); }
+function setOut(id, M, hl){
+  for(var i=0;i<M.length;i++) for(var j=0;j<M[0].length;j++){
+    var el=document.getElementById(id+"_"+i+"_"+j); el.textContent=fmt(M[i][j]);
+    el.className = (hl && hl[i][j]) ? "out hl" : "out";
+  }
+}
+var A1def=[[1,2,5,6],[3,4,7,8],[9,10,13,14],[11,12,15,16]];
+var dPdef=[[0.5,-0.3],[0.2,0.7]];
+var Z1def=[[1,1,1,1],[1,1,1,-1],[1,1,1,1],[1,1,1,1]];
+var Xdef=[[1,2,3],[4,5,6],[7,8,9]];
+var dZsdef=[[0.1,0.2],[0.3,0.4]];
+function resetAll(){
+  makeTable("a1",4,4,A1def,true); makeTable("dp",2,2,dPdef,true);
+  makeTable("z1",4,4,Z1def,true); makeTable("xx",3,3,Xdef,true); makeTable("dzs",2,2,dZsdef,true);
+  compute();
+}
+function compute(){
+  var A1=read("a1",4,4), dP=read("dp",2,2), Z1=read("z1",4,4), X=read("xx",3,3), dZs=read("dzs",2,2);
+  var P1=[[0,0],[0,0]], dA=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]], hl=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+  for(var i=0;i<2;i++) for(var j=0;j<2;j++){
+    var best=-Infinity, bi=0, bj=0;
+    for(var di=0;di<2;di++) for(var dj=0;dj<2;dj++){
+      var v=A1[2*i+di][2*j+dj];
+      if(v>best){ best=v; bi=di; bj=dj; }
+    }
+    P1[i][j]=best; dA[2*i+bi][2*j+bj]=dP[i][j]; hl[2*i+bi][2*j+bj]=1;
+  }
+  setOut("p1",P1,null); setOut("da",dA,hl);
+  var dZ=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]], sum=0;
+  for(var r=0;r<4;r++) for(var c=0;c<4;c++){ dZ[r][c]=dA[r][c]*(Z1[r][c]>0?1:0); sum+=dZ[r][c]; }
+  setOut("dz",dZ,null);
+  document.getElementById("db").textContent="dL/db1 = sum(dL/dZ1) = "+fmt(sum);
+  var dW=[[0,0],[0,0]];
+  for(var a=0;a<2;a++) for(var b=0;b<2;b++){
+    var s=0;
+    for(var p=0;p<2;p++) for(var q=0;q<2;q++){ s+=X[a+p][b+q]*dZs[p][q]; }
+    dW[a][b]=s;
+  }
+  setOut("dw",dW,null);
+  document.getElementById("dwexp").textContent="dL/dw11 = "+fmt(dZs[0][0])+"*"+fmt(X[0][0])+" + "+fmt(dZs[0][1])+"*"+fmt(X[0][1])+" + "+fmt(dZs[1][0])+"*"+fmt(X[1][0])+" + "+fmt(dZs[1][1])+"*"+fmt(X[1][1])+" = "+fmt(dW[0][0]);
+}
+makeTable("p1",2,2,[[0,0],[0,0]],false); makeTable("da",4,4,[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]],false);
+makeTable("dz",4,4,[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]],false); makeTable("dw",2,2,[[0,0],[0,0]],false);
+resetAll();
+</script>
+</body>
+</html>

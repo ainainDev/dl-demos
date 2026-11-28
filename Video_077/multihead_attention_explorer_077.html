@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-head Attention Explorer — Day 77</title>
+<style>
+  body{background:#0f172a;color:#e2e8f0;font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;padding:20px}
+  h1{font-size:20px;margin:0 0 6px} p{line-height:1.5} .sub{color:#94a3b8;font-size:14px}
+  .card{background:#0b1220;border:1px solid #1e293b;border-radius:10px;padding:16px;margin:14px 0}
+  button{background:#0b1220;color:#e2e8f0;border:1px solid #38bdf8;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.on{background:#38bdf8;color:#0f172a;font-weight:700}
+  select{background:#0b1220;color:#e2e8f0;border:1px solid #38bdf8;border-radius:8px;padding:6px}
+  table{border-collapse:collapse;width:100%;margin-top:10px} th,td{border:1px solid #1e293b;padding:6px;text-align:left;font-size:13px}
+  th{background:#0f172a;color:#38bdf8} .bar{height:12px;background:#38bdf8;border-radius:4px;min-width:2px}
+  .bar2{height:12px;background:#4ade80;border-radius:4px;min-width:2px}
+  .good{color:#4ade80} .warn{color:#fbbf24} .bad{color:#f43f5e} code{color:#38bdf8}
+  .headgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+  .headbox{border:1px solid #1e293b;border-radius:8px;padding:10px}
+</style>
+</head>
+<body>
+<h1>🤖 Multi-head Attention Explorer (Day 77)</h1>
+<p class="sub">Sentence: <b>“The man saw the astronomer with a telescope”</b> (words shown without the second “the/a” for brevity — 6 tokens).
+Each head computes <code>Attention(XW<sup>Q</sup>, XW<sup>K</sup>, XW<sup>V</sup>)</code> = dot product → softmax → weighted sum, with its <b>own</b> weights.
+All toy vectors are <b>illustrative</b>, not trained representations. Toy sizes: per-head <code>d<sub>k</sub>=d<sub>v</sub>=2</code>; paper sizes are shown in the last card.</p>
+
+<div class="card">
+  <b>Heads:</b>
+  <button id="btn1" onclick="setHeads(1)">1 head (single self-attention)</button>
+  <button id="btn8" class="on" onclick="setHeads(8)">8 heads (multi-head, paper h=8)</button>
+  &nbsp;&nbsp;<label>Query word:</label>
+  <select id="pick" onchange="render()"></select>
+  <p id="modeNote"></p>
+</div>
+
+<div class="card">
+  <b>Per-head attention weights for the selected query word</b>
+  <p class="sub">Each head has its own similarity scores, so the same query word attends differently in different heads.
+  Head 1 is set up to favour <span class="good">man ↔ telescope</span> and head 2 to favour <span class="good">astronomer ↔ telescope</span> — the two readings from the video. Heads 3–8 use other illustrative focus pairs.</p>
+  <div id="heads" class="headgrid"></div>
+</div>
+
+<div class="card">
+  <b>Concatenation + output projection W<sup>O</sup></b>
+  <p>Concat(head<sub>1</sub>, …, head<sub>h</sub>) length: <b id="concatLen" class="good"></b></p>
+  <p>Concatenated vector: <b id="concatVec"></b></p>
+  <p>After toy W<sup>O</sup> (mixes the perspectives, output dim 4): <b id="outVec" class="good"></b></p>
+  <p id="explain"></p>
+</div>
+
+<div class="card">
+  <b>Paper dimensions (from the video)</b>
+  <table><thead><tr><th>Stage</th><th>Size</th><th>Note</th></tr></thead><tbody>
+  <tr><td>Input X</td><td>d<sub>model</sub> = 512 per word</td><td>one embedding per word</td></tr>
+  <tr><td>One head</td><td>d<sub>k</sub> = d<sub>v</sub> = 64</td><td>own W<sup>Q</sup>, W<sup>K</sup>, W<sup>V</sup></td></tr>
+  <tr><td>All heads</td><td>h = 8 in parallel</td><td>8 perspectives per word</td></tr>
+  <tr><td>Concatenation</td><td>8 × 64 = 512</td><td>head outputs side by side</td></tr>
+  <tr><td>W<sup>O</sup> output</td><td>512</td><td>mixes perspectives, restores dimensionality</td></tr>
+  </tbody></table>
+  <p class="sub">Toy demo above uses d<sub>k</sub>=d<sub>v</sub>=2 per head so every number fits on screen; the structure — parallel heads → concat → W<sup>O</sup> — is identical.</p>
+</div>
+
+<script>
+// ---- Illustrative toy setup (deterministic, hand-designed) ----
+// 6 tokens from the video's telescope sentence (second "the"/"a" omitted for brevity).
+var words = ["The","man","saw","astronomer","with","telescope"];
+var N = words.length;
+// Base query per word: 6 directions on a circle, radius 1.5 (2D toy, d_k = 2).
+var baseQ = [];
+for (var i=0;i<N;i++){ var a = i*Math.PI/3; baseQ.push([1.5*Math.cos(a), 1.5*Math.sin(a)]); }
+// Base key per word: same direction, radius 1.0. Base value per word: small distinct 2D vectors.
+var baseK = baseQ.map(function(q){ return [q[0]/1.5, q[1]/1.5]; });
+var baseV = [[1,0],[0,1],[1,1],[-1,1],[1,-1],[0.5,0.5]];
+// Per-head focus pair [queryWord, keyWord]: that key is set to 2x the query vector,
+// so dot(query,key) is largest there and softmax peaks on it. Heads 1-2 = the video's two readings.
+var focus = [[1,5],[3,5],[2,1],[2,3],[5,4],[1,2],[3,2],[4,5]]; // man->telescope, astronomer->telescope, ...
+var H = 8;
+
+function dot(a,b){ return a[0]*b[0]+a[1]*b[1]; }
+function softmax(xs){ var m=Math.max.apply(null,xs); var e=xs.map(function(x){return Math.exp(x-m);});
+  var s=e.reduce(function(a,b){return a+b;},0); return e.map(function(v){return v/s;}); }
+function fmt(v){ return "["+v.map(function(x){return x.toFixed(2);}).join(", ")+"]"; }
+
+// Build Q,K,V for head h (0-indexed): Q = baseQ, V = baseV, K = baseK with focus key boosted.
+function headQKV(h){
+  var K = baseK.map(function(k){ return [k[0],k[1]]; });
+  var fq = focus[h][0], fk = focus[h][1];
+  K[fk] = [2*baseQ[fq][0], 2*baseQ[fq][1]];
+  return {Q: baseQ, K: K, V: baseV};
+}
+// Toy W^O: (concatDim x 4), deterministic values in [-0.5, 0.5].
+function toyWO(concatDim){
+  var W=[]; for (var r=0;r<concatDim;r++){ var row=[]; for (var c=0;c<4;c++){ row.push(((r*3+c*7)%5-2)/4); } W.push(row); }
+  return W;
+}
+
+function setHeads(h){ H=h;
+  document.getElementById("btn1").className = h===1 ? "on" : "";
+  document.getElementById("btn8").className = h===8 ? "on" : "";
+  document.getElementById("modeNote").textContent = h===1
+    ? "1 head = plain self-attention: one set of scores, one reading of the sentence."
+    : "8 heads in parallel: 8 sets of scores, 8 perspectives — then concat + W^O mixes them.";
+  render();
+}
+
+function render(){
+  var qi = parseInt(document.getElementById("pick").value,10);
+  var html=""; var concat=[];
+  for (var h=0;h<H;h++){
+    var qkv = headQKV(h);
+    var q = qkv.Q[qi];
+    var scores = qkv.K.map(function(k){ return dot(q,k); });
+    var w = softmax(scores);
+    var sum = w.reduce(function(a,b){return a+b;},0);
+    var out=[0,0]; for (var j=0;j<N;j++){ out[0]+=w[j]*qkv.V[j][0]; out[1]+=w[j]*qkv.V[j][1]; }
+    concat.push(out[0], out[1]);
+    var top=0; for (var t=1;t<N;t++){ if (w[t]>w[top]) top=t; }
+    html += "<div class='headbox'><b>Head "+(h+1)+"</b> <span class='sub'>(focus: "+words[focus[h][0]]+" → "+words[focus[h][1]]+")</span>"
+      + "<table><thead><tr><th>Word</th><th>Score</th><th>Weight</th><th></th></tr></thead><tbody>";
+    for (var j2=0;j2<N;j2++){
+      html += "<tr><td>"+words[j2]+"</td><td>"+scores[j2].toFixed(2)+"</td><td>"+w[j2].toFixed(2)+"</td>"
+        + "<td style='width:30%'><div class='"+(j2===top?"bar2":"bar")+"' style='width:"+Math.round(w[j2]*100)+"%'></div></td></tr>";
+    }
+    html += "</tbody></table>"
+      + "<p>Sum: <b class='good'>"+sum.toFixed(2)+"</b> · Top: <b>"+words[top]+"</b> ("+w[top].toFixed(2)+")<br>head<sub>"+(h+1)+"</sub> output = "+fmt(out)+"</p></div>";
+  }
+  document.getElementById("heads").innerHTML = html;
+  document.getElementById("concatLen").textContent = H+" heads × 2 dims = "+concat.length+" dims";
+  document.getElementById("concatVec").textContent = fmt(concat);
+  var W = toyWO(concat.length); var final=[0,0,0,0];
+  for (var c=0;c<4;c++){ var s=0; for (var r=0;r<concat.length;r++){ s+=concat[r]*W[r][c]; } final[c]=s; }
+  document.getElementById("outVec").textContent = fmt(final);
+  document.getElementById("explain").textContent = H===1
+    ? "With 1 head there is only one weight pattern for “"+words[qi]+"” — one reading. Switch to 8 heads to keep several readings at once."
+    : "With 8 heads, “"+words[qi]+"” gets 8 different weight patterns; concatenation keeps all 8 perspectives and W^O mixes them into one output vector.";
+}
+
+// Populate query-word selector (default: telescope, the ambiguous word).
+(function(){
+  var pick=document.getElementById("pick");
+  for (var i=0;i<N;i++){ var o=document.createElement("option"); o.value=i; o.textContent=words[i]; pick.appendChild(o); }
+  pick.value = 5;
+  setHeads(8);
+})();
+</script>
+</body>
+</html>

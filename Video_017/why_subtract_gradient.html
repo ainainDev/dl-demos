@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Why Subtract the Gradient? · Day 17 · Deep Learning</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #0b1220; --panel2: #111c33;
+    --text: #e2e8f0; --muted: #94a3b8; --line: #334155;
+    --accent: #38bdf8; --good: #4ade80; --bad: #f43f5e; --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 24px 18px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  h2 { font-size: 1.15rem; margin: 22px 0 8px; color: var(--accent); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px; margin-bottom: 18px; }
+  .card p { margin: 6px 0; }
+  canvas { width: 100%; height: 300px; display: block; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; cursor: crosshair; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; border: 0; color: var(--text); padding: 7px 16px;
+    font-size: 1rem; cursor: pointer; }
+  .seg button.on { background: var(--accent); color: #082f49; font-weight: 700; }
+  .btnrow { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 4px; }
+  button.act { background: var(--accent); color: #082f49; border: 0; border-radius: 8px;
+    padding: 9px 16px; font-size: 1rem; font-weight: 700; cursor: pointer; }
+  button.act.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button.act:disabled { opacity: .45; cursor: default; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; }
+  th { background: var(--panel2); color: var(--accent); }
+  td.num, th.num { text-align: right; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  tr.cur td { background: #13233f; }
+  code { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: .92em; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .stat .k { color: var(--muted); font-size: .85rem; }
+  .stat .v { font-size: 1.2rem; font-weight: 700; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .stat .v.good { color: var(--good); } .stat .v.warn { color: var(--warn); } .stat .v.bad { color: var(--bad); }
+  .note { background: #1a2b12; border: 1px solid #365314; border-radius: 8px;
+    padding: 10px 14px; margin-top: 12px; }
+  .note.warnbox { background: #2b1d05; border-color: #713f12; }
+  .note.bluebox { background: #0e2233; border-color: #155e75; }
+  #log { max-height: 260px; overflow-y: auto; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .88rem; }
+  #log div { padding: 2px 0; border-bottom: 1px dashed #1e293b; }
+  .foot { color: var(--muted); font-size: .88rem; margin-top: 26px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .slider-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .slider-row output { font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 1.15rem; font-weight: 700; color: var(--accent); min-width: 3.2em; }
+  .sign-pos { color: var(--bad); font-weight: 700; }
+  .sign-neg { color: var(--warn); font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Why Subtract the Gradient? <span>· Day 17</span></h1>
+  <p class="sub">Backpropagation Part 3 — the “why”. Freeze every parameter except one
+  (say the bias <i>b</i><sub>21</sub>, starting at 5) and the loss becomes a single curve.
+  This explorer walks down the parabola <i>L</i> = <i>w</i>² and shows, step by step,
+  why the update rule <i>w</i><sub>new</sub> = <i>w</i><sub>old</sub> − <i>η</i> · ∂<i>L</i>/∂<i>w</i>
+  can only ever walk downhill.</p>
+
+  <div class="card">
+    <h2 style="margin-top:0">1 · The curve and the current point</h2>
+    <p>Click anywhere on the curve (or drag the dot) to move the current value of
+    <i>w</i>. The dashed line is the tangent — its slope is the derivative ∂<i>L</i>/∂<i>w</i> = 2<i>w</i>.</p>
+    <canvas id="cv" width="920" height="300"></canvas>
+    <p id="pointLine" style="margin-top:10px"></p>
+    <div class="btnrow">
+      <button class="act ghost" id="btnStartRight">Start at w = 2 (right side)</button>
+      <button class="act ghost" id="btnStartLeft">Start at w = −2 (left side)</button>
+      <button class="act ghost" id="btnStart5">Start far out (w = 2.8)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">2 · The learning rate — how far each step goes</h2>
+    <p>The video's demo used three learning rates: 0.01 creeps, 0.1 converges quickly,
+    1.0 overshoots and the loss grows. Pick one, or drag the slider.</p>
+    <div class="seg" id="etaSeg">
+      <button data-eta="0.01">η = 0.01 · slow crawl</button>
+      <button data-eta="0.1" class="on">η = 0.1 · quick</button>
+      <button data-eta="1">η = 1.0 · overshoots</button>
+    </div>
+    <div class="slider-row" style="margin-top:14px">
+      <label for="etaRange" style="min-width:150px">Learning rate η</label>
+      <input type="range" id="etaRange" min="0.01" max="1" step="0.01" value="0.1" style="flex:1">
+      <output id="etaOut">0.10</output>
+    </div>
+    <div class="btnrow">
+      <button class="act" id="btnStep">Step once: w ← w − η · slope</button>
+      <button class="act" id="btnRun">Run to the minimum ▶</button>
+      <button class="act ghost" id="btnReset">Reset trail</button>
+    </div>
+    <div class="stat-grid" style="margin-top:14px">
+      <div class="stat"><div class="k">w (current)</div><div class="v" id="stW">2.00</div></div>
+      <div class="stat"><div class="k">Loss L = w²</div><div class="v" id="stL">4.00</div></div>
+      <div class="stat"><div class="k">Slope ∂L/∂w = 2w</div><div class="v" id="stSlope">+4.00</div></div>
+      <div class="stat"><div class="k">Step −η · slope</div><div class="v" id="stStep">−0.40</div></div>
+      <div class="stat"><div class="k">Steps taken</div><div class="v" id="stN">0</div></div>
+      <div class="stat"><div class="k">Status</div><div class="v good" id="stStatus">walking…</div></div>
+    </div>
+    <div id="verdict" class="note bluebox" style="display:none"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">3 · The two cases — the sign of the slope decides everything</h2>
+    <table>
+      <tr><th>Slope ∂L/∂w</th><th>What it means</th><th>What w must do</th><th>What the minus sign does</th></tr>
+      <tr><td class="num sign-pos">positive (+)</td><td>raising w raises the loss</td><td>w must <b>decrease</b> (step left)</td><td>subtracting a positive number decreases w ✓</td></tr>
+      <tr><td class="num sign-neg">negative (−)</td><td>raising w lowers the loss</td><td>w must <b>increase</b> (step right)</td><td>subtracting a negative number adds to w ✓</td></tr>
+      <tr><td class="num">zero (0)</td><td>at the minimum — the loss is flat</td><td>w stays put</td><td>the update term is 0, so w stops moving ✓</td></tr>
+    </table>
+    <p style="margin-top:10px">“The whole game depends on the sign of the derivative.” — one rule
+    handles both directions, and it can never walk uphill by mistake.</p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">4 · Step log</h2>
+    <div id="log"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">5 · The same idea, in code</h2>
+    <p>The update rule from the video, as a loop — the only thing backpropagation
+    adds is that it computes this derivative for all 9 parameters at once.</p>
+    <pre style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto"><code># gradient descent: always step against the gradient, scaled by the learning rate
+w_new = w_old - learning_rate * dL_dw   # dL_dw &gt; 0 -&gt; w decreases; dL_dw &lt; 0 -&gt; w increases
+
+# on L = w^2 the derivative is dL/dw = 2w, so one step is:
+w = w - eta * 2 * w</code></pre>
+    <p class="foot">Numbers from the video: derivative of <i>y</i> = <i>x</i>² + 2<i>x</i> is
+    2<i>x</i> + 1, so at <i>x</i> = 5 it is 11 · the 2-2-1 network's loss depends on
+    9 parameters (6 weights, 3 biases) · learning rates 0.01 / 0.1 / 1.0 · convergence
+    means the new value is almost the same as the old one, so the slope is near zero.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* Loss curve: L(w) = w^2, derivative dL/dw = 2w (the video's parabola y = x^2). */
+var W_MIN = -3, W_MAX = 3, L_MAX = 9.5;
+var w = 2, eta = 0.1, steps = 0, running = false, timer = null;
+var trail = [];           // visited w values, for the path on the canvas
+var dragging = false;
+
+var cv = document.getElementById("cv");
+var ctx = cv.getContext("2d");
+
+function L(x) { return x * x; }
+function dL(x) { return 2 * x; }
+function fmt(x, d) { return (x >= 0 ? "+" : "") + x.toFixed(d === undefined ? 2 : d); }
+
+function toPx(wx) { return 30 + (wx - W_MIN) / (W_MAX - W_MIN) * (cv.width - 60); }
+function toPy(l)  { return cv.height - 24 - (l / L_MAX) * (cv.height - 54); }
+function fromPx(px) {
+  var wx = W_MIN + (px - 30) / (cv.width - 60) * (W_MAX - W_MIN);
+  return Math.max(W_MIN, Math.min(W_MAX, wx));
+}
+
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // axes
+  ctx.strokeStyle = "#475569"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(toPx(0), 8); ctx.lineTo(toPx(0), toPy(0)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(20, toPy(0)); ctx.lineTo(cv.width - 10, toPy(0)); ctx.stroke();
+  // parabola
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (var i = 0; i <= 200; i++) {
+    var x = W_MIN + (W_MAX - W_MIN) * i / 200;
+    if (i === 0) ctx.moveTo(toPx(x), toPy(L(x))); else ctx.lineTo(toPx(x), toPy(L(x)));
+  }
+  ctx.stroke();
+  // trail
+  if (trail.length > 1) {
+    ctx.strokeStyle = "#4ade80"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    trail.forEach(function (tw, i) {
+      if (i === 0) ctx.moveTo(toPx(tw), toPy(L(tw))); else ctx.lineTo(toPx(tw), toPy(L(tw)));
+    });
+    ctx.stroke();
+  }
+  // tangent (dashed) at current w
+  var s = dL(w);
+  ctx.strokeStyle = Math.abs(s) < 1e-9 ? "#4ade80" : (s > 0 ? "#f43f5e" : "#fbbf24");
+  ctx.setLineDash([7, 6]); ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(toPx(w - 0.9), toPy(L(w) + s * (-0.9)));
+  ctx.lineTo(toPx(w + 0.9), toPy(L(w) + s * 0.9));
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // minimum marker
+  ctx.fillStyle = "#4ade80";
+  ctx.beginPath(); ctx.arc(toPx(0), toPy(0), 7, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#4ade80"; ctx.font = "bold 13px system-ui, sans-serif";
+  ctx.fillText("minimum  w = 0", toPx(0) + 12, toPy(0) + 18);
+  // current point
+  ctx.fillStyle = s > 0 ? "#f43f5e" : (s < 0 ? "#fbbf24" : "#4ade80");
+  ctx.beginPath(); ctx.arc(toPx(w), toPy(L(w)), 9, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2; ctx.stroke();
+  // axis labels
+  ctx.fillStyle = "#94a3b8"; ctx.font = "12px system-ui, sans-serif";
+  ctx.fillText("w", cv.width - 16, toPy(0) - 8);
+  ctx.fillText("L", toPx(0) + 6, 18);
+  ctx.fillText("−3", toPx(-3) - 4, toPy(0) + 16);
+  ctx.fillText("3", toPx(3) - 2, toPy(0) + 16);
+}
+
+function directionText() {
+  var s = dL(w);
+  if (Math.abs(s) < 1e-9) return "slope is 0 — you are at the minimum; the update stops by itself.";
+  if (s > 0) return "slope is <span class='sign-pos'>positive (" + fmt(s) +
+    ")</span> — raising w raises the loss, so step <b>LEFT</b>: w<sub>new</sub> = " +
+    w.toFixed(2) + " − " + eta + " · (+" + s.toFixed(2) + ") = " + (w - eta * s).toFixed(2);
+  return "slope is <span class='sign-neg'>negative (" + fmt(s) +
+    ")</span> — raising w lowers the loss, so step <b>RIGHT</b>: w<sub>new</sub> = " +
+    w.toFixed(2) + " − " + eta + " · (" + s.toFixed(2) + ") = " + (w - eta * s).toFixed(2);
+}
+
+function updateStats() {
+  var s = dL(w), step = -eta * s;
+  document.getElementById("stW").textContent = w.toFixed(4);
+  document.getElementById("stL").textContent = L(w).toFixed(4);
+  var slopeEl = document.getElementById("stSlope");
+  slopeEl.textContent = fmt(s);
+  slopeEl.className = "v " + (s > 0 ? "bad" : (s < 0 ? "warn" : "good"));
+  document.getElementById("stStep").textContent = fmt(step);
+  document.getElementById("stN").textContent = steps;
+  document.getElementById("pointLine").innerHTML =
+    "At <b>w = " + w.toFixed(2) + "</b>, loss L = " + L(w).toFixed(2) +
+    ", slope ∂L/∂w = 2w = " + fmt(s) + ". " + directionText();
+  var st = document.getElementById("stStatus");
+  if (Math.abs(s) < 0.01) { st.textContent = "converged ✓"; st.className = "v good"; }
+  else if (Math.abs(w) > 2.95 && Math.abs(s) > 5) { st.textContent = "diverging ✗"; st.className = "v bad"; }
+  else { st.textContent = "walking…"; st.className = "v"; }
+}
+
+function logStep(before, s, after) {
+  var log = document.getElementById("log");
+  var div = document.createElement("div");
+  div.innerHTML = "step " + steps + ": w = " + before.toFixed(4) +
+    ", slope = " + fmt(s) + ", update −η·slope = " + fmt(-eta * s) +
+    " → w = " + after.toFixed(4) + ", L = " + L(after).toFixed(4);
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+}
+
+function verdictBox(kind, html) {
+  var v = document.getElementById("verdict");
+  v.style.display = "block";
+  v.className = "note " + (kind === "good" ? "" : kind === "bad" ? "warnbox" : "bluebox");
+  v.innerHTML = html;
+  document.getElementById("btnRun").disabled = true;
+}
+
+function stepOnce() {
+  var s = dL(w);
+  if (Math.abs(s) < 0.005) { verdictBox("good", "<b>Converged.</b> The slope is ≈ 0, so the update term is ≈ 0 and w barely moves — the new value is almost the same as the old one, which is exactly the video's definition of convergence."); return false; }
+  var before = w;
+  w = w - eta * s;
+  steps++;
+  trail.push(w);
+  logStep(before, s, w);
+  if (Math.abs(w) > 3.2) {
+    verdictBox("bad", "<b>Diverged.</b> η = " + eta + " is too large: the step jumped past the minimum and the loss grew instead of falling (w = " + w.toFixed(2) + ", L = " + L(w).toFixed(2) + "). Try η = 0.1.");
+    return false;
+  }
+  return true;
+}
+
+function refresh() { draw(); updateStats(); }
+
+document.getElementById("btnStep").addEventListener("click", function () {
+  stopRun();
+  if (stepOnce()) refresh(); else refresh();
+});
+document.getElementById("btnRun").addEventListener("click", function () {
+  if (running) return;
+  running = true;
+  document.getElementById("btnRun").disabled = true;
+  timer = setInterval(function () {
+    if (!stepOnce()) { stopRun(); refresh(); return; }
+    refresh();
+    if (Math.abs(dL(w)) < 0.005) {
+      stopRun();
+      verdictBox("good", "<b>Converged in " + steps + " steps.</b> w = " + w.toFixed(4) +
+        ", loss = " + L(w).toFixed(4) + ". Near the minimum the slope itself shrinks, so the steps get smaller and smaller and w settles — exactly as the video describes.");
+      refresh();
+    }
+  }, 260);
+});
+function stopRun() {
+  running = false;
+  clearInterval(timer);
+  document.getElementById("btnRun").disabled = false;
+}
+document.getElementById("btnReset").addEventListener("click", function () {
+  stopRun();
+  trail = [w]; steps = 0;
+  document.getElementById("log").innerHTML = "";
+  document.getElementById("verdict").style.display = "none";
+  refresh();
+});
+function setStart(nw) {
+  stopRun();
+  w = nw; steps = 0; trail = [w];
+  document.getElementById("log").innerHTML = "";
+  document.getElementById("verdict").style.display = "none";
+  refresh();
+}
+document.getElementById("btnStartRight").addEventListener("click", function () { setStart(2); });
+document.getElementById("btnStartLeft").addEventListener("click", function () { setStart(-2); });
+document.getElementById("btnStart5").addEventListener("click", function () { setStart(2.8); });
+
+var etaSeg = document.getElementById("etaSeg");
+etaSeg.addEventListener("click", function (e) {
+  var b = e.target.closest("button"); if (!b) return;
+  etaSeg.querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); });
+  b.classList.add("on");
+  setEta(parseFloat(b.dataset.eta));
+});
+var etaRange = document.getElementById("etaRange");
+etaRange.addEventListener("input", function () {
+  setEta(parseFloat(etaRange.value));
+  etaSeg.querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); });
+});
+function setEta(v) {
+  eta = v;
+  etaRange.value = v;
+  document.getElementById("etaOut").textContent = v.toFixed(2);
+  refresh();
+}
+
+function canvasPos(e) {
+  var r = cv.getBoundingClientRect();
+  return (e.clientX - r.left) * (cv.width / r.width);
+}
+cv.addEventListener("pointerdown", function (e) {
+  dragging = true; setStart(fromPx(canvasPos(e)));
+});
+cv.addEventListener("pointermove", function (e) {
+  if (dragging) { w = fromPx(canvasPos(e)); trail.push(w); refresh(); }
+});
+window.addEventListener("pointerup", function () { dragging = false; });
+
+trail = [w];
+refresh();
+</script>
+</body>
+</html>

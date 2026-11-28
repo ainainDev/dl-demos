@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 31 — Batch Normalization Calculator</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --line:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:14px; line-height:1.6; }
+  .wrap { max-width:980px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:flex-end; }
+  .ctl label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  .ctl output { color:var(--accent); font-weight:700; }
+  input[type=range] { width:200px; accent-color:var(--accent); }
+  input[type=text], input[type=number] { background:#1e293b; color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:8px 10px; font-size:14px; width:100%; }
+  .seg { display:flex; gap:6px; flex-wrap:wrap; }
+  .seg button, .btn { background:#1e293b; color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:8px 14px; cursor:pointer; font-size:14px; }
+  .seg button.active { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:700; }
+  .presets { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .presets button { background:#1e293b; color:var(--text); border:1px dashed var(--line);
+    border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  .presets button:hover { border-color:var(--accent); color:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { border-bottom:1px solid var(--line); padding:8px 10px; text-align:right; }
+  th { color:var(--muted); font-weight:600; text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  td.z { color:var(--accent); } td.zh { color:var(--good); } td.y { color:var(--warn); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:12px; }
+  .stat { background:#111c33; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:20px; font-weight:700; margin-top:2px; }
+  .formula { font-size:15px; line-height:1.9; }
+  .formula b { color:var(--accent); }
+  .note { font-size:13px; color:var(--muted); line-height:1.65; }
+  .note b { color:var(--text); }
+  .verdict { border-radius:8px; padding:10px 12px; font-size:14px; margin-top:12px; }
+  .verdict.id { background:#052e16; border:1px solid var(--good); }
+  .verdict.std { background:#0c2d48; border:1px solid var(--accent); }
+  .verdict.custom { background:#3a2a05; border:1px solid var(--warn); }
+  .testinputs { display:none; margin-top:12px; gap:14px; flex-wrap:wrap; }
+  .testinputs.show { display:flex; }
+  .testinputs .ctl { width:180px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Batch Normalization Calculator</h1>
+  <p class="sub">Day 31 — type a batch of z values for one neuron, then watch Step 1 (normalize with batch μ, σ) and Step 2 (scale &amp; shift with γ, β) happen live. Switch to <b>Test</b> mode to see the moving-average statistics used at inference.</p>
+
+  <div class="card">
+    <div class="ctl" style="width:100%">
+      <label>Batch of z values (comma-separated, one neuron, default batch size 4)</label>
+      <input type="text" id="batchInput" value="2, 4, 6, 8">
+    </div>
+    <div class="presets">
+      <button data-preset="2, 4, 6, 8">Batch [2, 4, 6, 8]</button>
+      <button data-preset="-5, 0, 5, 10">Batch [-5, 0, 5, 10]</button>
+      <button data-preset="100, 102, 98, 101">Large values [100, 102, 98, 101]</button>
+      <button data-preset="1, 1, 1, 1">All equal [1, 1, 1, 1]</button>
+    </div>
+    <div class="controls" style="margin-top:16px">
+      <div class="ctl">
+        <label>γ (gamma, scale) — init 1: <output id="gammaOut">1.00</output></label>
+        <input type="range" id="gamma" min="0" max="4" step="0.01" value="1">
+      </div>
+      <div class="ctl">
+        <label>β (beta, shift) — init 0: <output id="betaOut">0.00</output></label>
+        <input type="range" id="beta" min="-6" max="6" step="0.01" value="0">
+      </div>
+      <div class="ctl">
+        <label>Mode</label>
+        <div class="seg" id="modeSeg">
+          <button data-mode="train" class="active">Train (batch stats)</button>
+          <button data-mode="test">Test (moving averages)</button>
+        </div>
+      </div>
+    </div>
+    <div class="testinputs" id="testInputs">
+      <div class="ctl">
+        <label>Moving-average μ (from training)</label>
+        <input type="number" id="movMu" value="5" step="0.1">
+      </div>
+      <div class="ctl">
+        <label>Moving-average σ (from training)</label>
+        <input type="number" id="movSigma" value="2.24" step="0.01" min="0">
+      </div>
+    </div>
+    <div class="presets">
+      <button id="btnReset">Reset γ=1, β=0 (standard BN)</button>
+      <button id="btnIdentity">Set γ=σ, β=μ (recover original z)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="formula" id="formulaLine"></div>
+    <div class="stats">
+      <div class="stat"><div class="k">μ used</div><div class="v" id="statMu">–</div></div>
+      <div class="stat"><div class="k">σ used</div><div class="v" id="statSigma">–</div></div>
+      <div class="stat"><div class="k">mean of ẑ</div><div class="v" id="statZhatMean">–</div></div>
+      <div class="stat"><div class="k">std of ẑ</div><div class="v" id="statZhatStd">–</div></div>
+      <div class="stat"><div class="k">mean of y</div><div class="v" id="statYMean">–</div></div>
+      <div class="stat"><div class="k">std of y</div><div class="v" id="statYStd">–</div></div>
+    </div>
+    <div style="overflow-x:auto; margin-top:14px">
+      <table>
+        <thead><tr><th>#</th><th>z</th><th>ẑ = (z − μ) / √(σ² + ε)</th><th>y = γẑ + β</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="verdict std" id="verdict"></div>
+  </div>
+
+  <div class="card note">
+    <b>How to read this.</b> In Train mode, μ and σ are computed from the batch you typed, so ẑ always has mean 0 and std 1. γ and β are learnable: γ starts at 1 and β at 0 (so y = ẑ at the start), then training moves them. Drag γ to σ and β to μ (or press the identity button) and y becomes the original z again — the network can switch normalization off when it wants. In Test mode there is no batch, so the moving averages of μ and σ collected during training are used instead; γ and β stay fixed. ε = 1e-5 is added so the denominator never becomes zero (try the all-equal batch). Per neuron BN adds 4 parameters: γ, β (learnable) + moving μ, σ (non-learnable) — a 3-unit layer adds 12 (6 + 6), a 2-unit layer adds 8 (4 + 4).
+  </div>
+</div>
+<script>
+"use strict";
+var EPS = 1e-5;
+function mean(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s / a.length; }
+function variance(a, m) { var s = 0; for (var i = 0; i < a.length; i++) { var d = a[i] - m; s += d * d; } return s / a.length; }
+function normalizeBatch(z, mu, sigma) {
+  var denom = Math.sqrt(sigma * sigma + EPS);
+  return z.map(function (v) { return (v - mu) / denom; });
+}
+function applyScaleShift(zhat, gamma, beta) {
+  return zhat.map(function (v) { return gamma * v + beta; });
+}
+function parseBatch(text) {
+  return text.split(/[,\s]+/).map(function (t) { return parseFloat(t); })
+    .filter(function (v) { return isFinite(v); });
+}
+function fmt(x) { return (Math.round(x * 1000) / 1000).toFixed(3); }
+
+var mode = "train";
+var batchInput = document.getElementById("batchInput");
+var gammaEl = document.getElementById("gamma");
+var betaEl = document.getElementById("beta");
+var gammaOut = document.getElementById("gammaOut");
+var betaOut = document.getElementById("betaOut");
+var movMuEl = document.getElementById("movMu");
+var movSigmaEl = document.getElementById("movSigma");
+var testInputs = document.getElementById("testInputs");
+
+function currentStats(z) {
+  if (mode === "test") {
+    var mu = parseFloat(movMuEl.value);
+    var sigma = parseFloat(movSigmaEl.value);
+    if (!isFinite(mu)) mu = 0;
+    if (!isFinite(sigma) || sigma < 0) sigma = 0;
+    return { mu: mu, sigma: sigma, source: "moving averages" };
+  }
+  var m = mean(z);
+  return { mu: m, sigma: Math.sqrt(variance(z, m)), source: "batch" };
+}
+
+function render() {
+  var z = parseBatch(batchInput.value);
+  var gamma = parseFloat(gammaEl.value);
+  var beta = parseFloat(betaEl.value);
+  gammaOut.textContent = gamma.toFixed(2);
+  betaOut.textContent = beta.toFixed(2);
+  var rowsEl = document.getElementById("rows");
+  var verdict = document.getElementById("verdict");
+  if (z.length === 0) {
+    rowsEl.innerHTML = "";
+    verdict.className = "verdict custom";
+    verdict.textContent = "Type at least one number to see the normalization.";
+    return;
+  }
+  var st = currentStats(z);
+  var zhat = normalizeBatch(z, st.mu, st.sigma);
+  var y = applyScaleShift(zhat, gamma, beta);
+  document.getElementById("formulaLine").innerHTML =
+    "<b>Step 1:</b> ẑ = (z − μ) / √(σ² + ε) &nbsp;&nbsp; <b>Step 2:</b> y = γẑ + β &nbsp;&nbsp; (μ, σ from " + st.source + ")";
+  document.getElementById("statMu").textContent = fmt(st.mu);
+  document.getElementById("statSigma").textContent = fmt(st.sigma);
+  document.getElementById("statZhatMean").textContent = fmt(mean(zhat));
+  document.getElementById("statZhatStd").textContent = fmt(Math.sqrt(variance(zhat, mean(zhat))));
+  document.getElementById("statYMean").textContent = fmt(mean(y));
+  document.getElementById("statYStd").textContent = fmt(Math.sqrt(variance(y, mean(y))));
+  var html = "";
+  for (var i = 0; i < z.length; i++) {
+    html += "<tr><td>" + (i + 1) + "</td><td class='z'>" + fmt(z[i]) + "</td><td class='zh'>" +
+            fmt(zhat[i]) + "</td><td class='y'>" + fmt(y[i]) + "</td></tr>";
+  }
+  rowsEl.innerHTML = html;
+  var isIdentity = Math.abs(gamma - st.sigma) < 0.02 && Math.abs(beta - st.mu) < 0.02;
+  var isStandard = Math.abs(gamma - 1) < 0.005 && Math.abs(beta) < 0.005;
+  if (isIdentity) {
+    verdict.className = "verdict id";
+    verdict.textContent = "Identity recovered: γ = σ and β = μ, so y = z — normalization is switched off for this neuron.";
+  } else if (isStandard) {
+    verdict.className = "verdict std";
+    verdict.textContent = "Standard batch normalization: γ = 1, β = 0, so y = ẑ (mean 0, std 1 in Train mode).";
+  } else {
+    verdict.className = "verdict custom";
+    verdict.textContent = "Custom scale/shift: the network has learned γ and β to give this neuron a different distribution than mean 0, std 1.";
+  }
+}
+
+document.getElementById("modeSeg").addEventListener("click", function (e) {
+  if (e.target.tagName !== "BUTTON") return;
+  mode = e.target.getAttribute("data-mode");
+  var btns = this.querySelectorAll("button");
+  for (var i = 0; i < btns.length; i++) btns[i].classList.toggle("active", btns[i] === e.target);
+  testInputs.classList.toggle("show", mode === "test");
+  render();
+});
+document.querySelectorAll("[data-preset]").forEach(function (b) {
+  b.addEventListener("click", function () { batchInput.value = b.getAttribute("data-preset"); render(); });
+});
+document.getElementById("btnReset").addEventListener("click", function () {
+  gammaEl.value = "1"; betaEl.value = "0"; render();
+});
+document.getElementById("btnIdentity").addEventListener("click", function () {
+  var z = parseBatch(batchInput.value);
+  if (z.length === 0) return;
+  var st = currentStats(z);
+  gammaEl.value = String(Math.min(4, Math.max(0, st.sigma)));
+  betaEl.value = String(Math.min(6, Math.max(-6, st.mu)));
+  render();
+});
+[batchInput, gammaEl, betaEl, movMuEl, movSigmaEl].forEach(function (el) {
+  el.addEventListener("input", render);
+});
+render();
+</script>
+</body>
+</html>

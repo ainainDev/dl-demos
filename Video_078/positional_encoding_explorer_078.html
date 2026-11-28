@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Positional Encoding Explorer — Day 78 (illustrative)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0f172a; color: #e2e8f0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: #94a3b8; font-size: 13px; margin: 0 0 16px; line-height: 1.5; }
+  .panel { background: #0b1220; border: 1px solid #1e293b; border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  label { font-size: 13px; color: #94a3b8; }
+  input[type=range] { width: 220px; accent-color: #38bdf8; }
+  select, button { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+  button { cursor: pointer; }
+  button:hover { border-color: #38bdf8; }
+  .val { color: #38bdf8; font-weight: 600; font-variant-numeric: tabular-nums; }
+  canvas { width: 100%; display: block; background: #0b1220; border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { border: 1px solid #1e293b; padding: 5px 8px; text-align: right; }
+  th { background: #0f172a; color: #94a3b8; text-align: center; }
+  td.l, th.l { text-align: left; }
+  .formula { font-size: 13px; color: #e2e8f0; background: #0f172a; border: 1px solid #1e293b; border-radius: 6px; padding: 10px 12px; line-height: 1.7; }
+  .note { color: #94a3b8; font-size: 12px; line-height: 1.6; }
+  .ok { color: #4ade80; } .warn { color: #fbbf24; }
+  .checks { font-size: 12px; line-height: 1.8; font-variant-numeric: tabular-nums; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Positional Encoding Explorer — Day 78</h1>
+  <p class="sub">Interactive illustration of the video's formula. All values are computed live in your browser from the formula below with toy settings (illustrative) — not trained representations. The original paper uses d_model = 512; the video's heatmap used 50 positions &times; 128 dimensions.</p>
+
+  <div class="panel">
+    <div class="formula">
+      PE(pos, 2i) = sin( pos / 10000<sup>2i/d_model</sup> ) &nbsp;&nbsp;— even dimensions<br>
+      PE(pos, 2i+1) = cos( pos / 10000<sup>2i/d_model</sup> ) &nbsp;&nbsp;— odd dimensions<br>
+      input = embedding + PE &nbsp;&nbsp;(added, not concatenated)
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <label>Position (pos): <input id="posRange" type="range" min="0" max="49" step="1" value="3"> <span class="val" id="posVal">3</span></label>
+      <label>d_model:
+        <select id="dSel">
+          <option value="16">16</option>
+          <option value="32" selected>32</option>
+          <option value="64">64</option>
+          <option value="128">128</option>
+        </select>
+      </label>
+      <label>Pair i (for curves): <input id="pairRange" type="range" min="0" max="15" step="1" value="0"> <span class="val" id="pairVal">0</span></label>
+      <button id="playBtn" type="button">Play positions</button>
+    </div>
+    <p class="note">Drag the position slider: low dimensions (left) swing quickly, high dimensions (right) barely move — the continuous analogue of binary counting. Every value stays inside [-1, 1].</p>
+  </div>
+
+  <div class="panel">
+    <h2>Encoding vector for the selected position</h2>
+    <canvas id="bars" width="920" height="220"></canvas>
+    <p class="note" id="barNote"></p>
+  </div>
+
+  <div class="panel">
+    <h2>Sin/cos curves for the selected pair (positions 0–49)</h2>
+    <canvas id="curves" width="920" height="240"></canvas>
+    <p class="note">Solid = sine (even dim), dashed = cosine (odd dim). Increase pair i to see the frequency decrease: the divisor 10000<sup>2i/d_model</sup> grows, so the wave moves more slowly.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Heatmap: 50 positions &times; d_model dimensions</h2>
+    <canvas id="heat" width="920" height="300"></canvas>
+    <p class="note">Rows = positions 0–49, columns = dimensions. Blue = +1, red = -1, dark = 0. At position 0 every even dimension is sin(0) = 0 and every odd dimension is cos(0) = 1 — look at the top row.</p>
+  </div>
+
+  <div class="panel">
+    <h2>First 8 dimensions at the selected position</h2>
+    <table id="numTable">
+      <thead><tr><th class="l">Dimension</th><th class="l">Type</th><th>Divisor 10000^(2i/d)</th><th>Angle = pos / divisor</th><th>PE value</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>Sanity checks (computed live)</h2>
+    <div class="checks" id="checks"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// Positional encoding exactly as stated in the video:
+//   PE(pos, 2i)   = sin(pos / 10000^(2i/d_model))
+//   PE(pos, 2i+1) = cos(pos / 10000^(2i/d_model))
+function peValue(pos, dim, dModel) {
+  var i = Math.floor(dim / 2);
+  var divisor = Math.pow(10000, (2 * i) / dModel);
+  var angle = pos / divisor;
+  return (dim % 2 === 0) ? Math.sin(angle) : Math.cos(angle);
+}
+
+var posRange = document.getElementById("posRange");
+var posVal = document.getElementById("posVal");
+var dSel = document.getElementById("dSel");
+var pairRange = document.getElementById("pairRange");
+var pairVal = document.getElementById("pairVal");
+var playBtn = document.getElementById("playBtn");
+var playing = false;
+var playTimer = null;
+
+function fmt(x) { return x.toFixed(4); }
+
+function drawBars() {
+  var pos = parseInt(posRange.value, 10);
+  var d = parseInt(dSel.value, 10);
+  var cv = document.getElementById("bars");
+  var ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height;
+  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, W, H);
+  var midY = H / 2;
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, midY); ctx.lineTo(W, midY); ctx.stroke();
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px sans-serif";
+  ctx.fillText("+1", 4, 14); ctx.fillText("-1", 4, H - 6);
+  var bw = W / d;
+  for (var dim = 0; dim < d; dim++) {
+    var v = peValue(pos, dim, d);
+    var h = v * (midY - 16);
+    ctx.fillStyle = (dim % 2 === 0) ? "#38bdf8" : "#4ade80";
+    if (h >= 0) { ctx.fillRect(dim * bw + 1, midY - h, Math.max(1, bw - 2), h); }
+    else { ctx.fillRect(dim * bw + 1, midY, Math.max(1, bw - 2), -h); }
+  }
+  document.getElementById("barNote").textContent =
+    "Position " + pos + ", d_model = " + d + ". Blue bars = sine (even dims), green bars = cosine (odd dims). " +
+    "First values: dim 0 = " + fmt(peValue(pos, 0, d)) + ", dim 1 = " + fmt(peValue(pos, 1, d)) +
+    ", dim 2 = " + fmt(peValue(pos, 2, d)) + ", dim 3 = " + fmt(peValue(pos, 3, d)) + ".";
+}
+
+function drawCurves() {
+  var d = parseInt(dSel.value, 10);
+  var i = parseInt(pairRange.value, 10);
+  var dSin = 2 * i, dCos = 2 * i + 1;
+  var cv = document.getElementById("curves");
+  var ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height;
+  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, W, H);
+  var padL = 36, padR = 10, padT = 14, padB = 22;
+  var plotW = W - padL - padR, plotH = H - padT - padB;
+  var midY = padT + plotH / 2;
+  ctx.strokeStyle = "#1e293b";
+  for (var g = 0; g <= 4; g++) {
+    var gy = padT + (plotH * g) / 4;
+    ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
+  }
+  ctx.strokeStyle = "#475569";
+  ctx.beginPath(); ctx.moveTo(padL, midY); ctx.lineTo(W - padR, midY); ctx.stroke();
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px sans-serif";
+  ctx.fillText("1", 8, padT + 4); ctx.fillText("0", 8, midY + 4); ctx.fillText("-1", 4, padT + plotH);
+  ctx.fillText("position 0", padL, H - 6);
+  ctx.fillText("position 49", W - padR - 62, H - 6);
+  function xFor(p) { return padL + (p / 49) * plotW; }
+  function yFor(v) { return midY - v * (plotH / 2 - 4); }
+  // sine (solid)
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.setLineDash([]);
+  ctx.beginPath();
+  for (var p = 0; p <= 49; p++) {
+    var x = xFor(p), y = yFor(peValue(p, dSin, d));
+    if (p === 0) { ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
+  }
+  ctx.stroke();
+  // cosine (dashed)
+  ctx.strokeStyle = "#4ade80"; ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  for (var q = 0; q <= 49; q++) {
+    var x2 = xFor(q), y2 = yFor(peValue(q, dCos, d));
+    if (q === 0) { ctx.moveTo(x2, y2); } else { ctx.lineTo(x2, y2); }
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // marker at selected position
+  var pos = parseInt(posRange.value, 10);
+  ctx.fillStyle = "#fbbf24";
+  ctx.beginPath(); ctx.arc(xFor(pos), yFor(peValue(pos, dSin, d)), 4, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(xFor(pos), yFor(peValue(pos, dCos, d)), 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#e2e8f0"; ctx.font = "12px sans-serif";
+  ctx.fillText("pair i = " + i + "  (dims " + dSin + " sin, " + dCos + " cos), divisor = " +
+    Math.pow(10000, (2 * i) / d).toFixed(2), padL + 4, padT + 12);
+}
+
+function drawHeat() {
+  var d = parseInt(dSel.value, 10);
+  var cv = document.getElementById("heat");
+  var ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height;
+  var cw = W / d, ch = H / 50;
+  for (var p = 0; p < 50; p++) {
+    for (var dim = 0; dim < d; dim++) {
+      var v = peValue(p, dim, d);
+      // v in [-1,1]: red (-1) -> dark (0) -> blue (+1)
+      var r, g, b;
+      if (v >= 0) { r = Math.round(30 + v * 26); g = Math.round(41 + v * 148); b = Math.round(59 + v * 189); }
+      else { var t = -v; r = Math.round(30 + t * 214); g = Math.round(41 + t * 22); b = Math.round(59 + t * 35); }
+      ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
+      ctx.fillRect(dim * cw, p * ch, Math.ceil(cw), Math.ceil(ch));
+    }
+  }
+  // highlight selected position row
+  var pos = parseInt(posRange.value, 10);
+  ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 2;
+  ctx.strokeRect(0, pos * ch, W, ch);
+}
+
+function drawTable() {
+  var pos = parseInt(posRange.value, 10);
+  var d = parseInt(dSel.value, 10);
+  var tbody = document.querySelector("#numTable tbody");
+  var html = "";
+  var n = Math.min(8, d);
+  for (var dim = 0; dim < n; dim++) {
+    var i = Math.floor(dim / 2);
+    var divisor = Math.pow(10000, (2 * i) / d);
+    var angle = pos / divisor;
+    var v = peValue(pos, dim, d);
+    html += "<tr><td class='l'>" + dim + "</td><td class='l'>" + (dim % 2 === 0 ? "sin" : "cos") +
+      " (i=" + i + ")</td><td>" + divisor.toFixed(4) + "</td><td>" + angle.toFixed(4) +
+      "</td><td>" + fmt(v) + "</td></tr>";
+  }
+  tbody.innerHTML = html;
+}
+
+function drawChecks() {
+  var d = parseInt(dSel.value, 10);
+  var minV = 1, maxV = -1, okBound = true, okPair = true;
+  for (var p = 0; p < 50; p++) {
+    for (var dim = 0; dim < d; dim++) {
+      var v = peValue(p, dim, d);
+      if (v < minV) { minV = v; }
+      if (v > maxV) { maxV = v; }
+      if (v < -1 - 1e-12 || v > 1 + 1e-12) { okBound = false; }
+      // sin/cos pairing: sin^2 + cos^2 = 1 for each pair (same angle)
+      if (dim % 2 === 0 && dim + 1 < d) {
+        var s = peValue(p, dim, d), c = peValue(p, dim + 1, d);
+        if (Math.abs(s * s + c * c - 1) > 1e-9) { okPair = false; }
+      }
+    }
+  }
+  var lines = [];
+  lines.push("All 50 x " + d + " values inside [-1, 1]: <span class='" + (okBound ? "ok" : "warn") + "'>" + (okBound ? "PASS" : "FAIL") + "</span> (min " + fmt(minV) + ", max " + fmt(maxV) + ")");
+  lines.push("Sin/cos pairing sin&sup2; + cos&sup2; = 1 for every pair: <span class='" + (okPair ? "ok" : "warn") + "'>" + (okPair ? "PASS" : "FAIL") + "</span>");
+  lines.push("Position 0: even dims sin(0) = " + fmt(peValue(0, 0, d)) + ", odd dims cos(0) = " + fmt(peValue(0, 1, d)) + " (expected 0 and 1)");
+  lines.push("Spot check PE(1, 0) = sin(1) = " + fmt(peValue(1, 0, d)) + " (expected 0.8415)");
+  lines.push("Spot check PE(1, 2) with d=" + d + " = " + fmt(peValue(1, 2, d)) + " = sin(1 / 10000^(2/" + d + "))");
+  document.getElementById("checks").innerHTML = lines.join("<br>");
+}
+
+function render() {
+  var d = parseInt(dSel.value, 10);
+  pairRange.max = String(Math.floor(d / 2) - 1);
+  if (parseInt(pairRange.value, 10) > Math.floor(d / 2) - 1) { pairRange.value = String(Math.floor(d / 2) - 1); }
+  posVal.textContent = posRange.value;
+  pairVal.textContent = pairRange.value;
+  drawBars(); drawCurves(); drawHeat(); drawTable(); drawChecks();
+}
+
+posRange.addEventListener("input", render);
+pairRange.addEventListener("input", render);
+dSel.addEventListener("change", render);
+playBtn.addEventListener("click", function () {
+  if (playing) {
+    playing = false; playBtn.textContent = "Play positions";
+    if (playTimer) { clearInterval(playTimer); playTimer = null; }
+  } else {
+    playing = true; playBtn.textContent = "Stop";
+    playTimer = setInterval(function () {
+      var v = parseInt(posRange.value, 10) + 1;
+      if (v > 49) { v = 0; }
+      posRange.value = String(v);
+      render();
+    }, 350);
+  }
+});
+render();
+</script>
+</body>
+</html>

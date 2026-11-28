@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 63 — Next Word Predictor: Dataset Builder &amp; Shape Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--line:#1e293b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+  .wrap{max-width:980px;margin:0 auto;padding:24px 18px 40px}
+  h1{font-size:24px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 16px;font-size:15px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0}
+  .card h2{font-size:16px;margin:0 0 10px}
+  .row{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+  label{font-size:14px;color:var(--mut)}
+  input[type=text]{background:#111827;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:15px;width:100%;max-width:640px}
+  input[type=number]{background:#111827;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:15px;width:110px}
+  input[type=range]{width:260px;max-width:100%}
+  button{background:#0ea5e9;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer}
+  button.secondary{background:#1e293b;color:var(--txt);border:1px solid var(--line)}
+  .formula{background:#020617;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;overflow-x:auto;white-space:nowrap}
+  table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:#111827;color:var(--txt)}
+  td{color:var(--txt)}
+  .mut{color:var(--mut)}
+  .note{font-size:13.5px;color:var(--mut)}
+  .warn{color:var(--warn)}
+  .good{color:var(--good)}
+  .acc{color:var(--acc)}
+  code{background:#020617;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:13px}
+  .big{font-size:20px;font-weight:bold}
+  .pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;border:1px solid var(--line)}
+  .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 63 — Next word predictor: dataset builder &amp; shape explorer</h1>
+  <p class="sub">Type a sentence and watch it become training data exactly as in the video: prefix pairs (input → next word), token ids, pre-padding to a chosen max length, and the X / y split. Then use the architecture calculator (video defaults: vocabulary 283, embedding 100, LSTM 150, input length 56) to see every shape. This demo builds data and shapes only — it does not train a model. The video's trained result (“mail” → “mail us once you make the payment”) is shown separately in Section 6.</p>
+
+  <div class="card">
+    <h2>1 · Type a sentence</h2>
+    <div class="row">
+      <input id="sentenceInput" type="text" value="Hi my name is Nitish" aria-label="Sentence to build the dataset from">
+    </div>
+    <div class="row" style="margin-top:10px">
+      <span><label for="maxLenNum">Max length (pre-pad to): </label><input id="maxLenNum" type="number" min="2" max="57" step="1" value="57"></span>
+      <span><label for="maxLenRange">slider </label><input id="maxLenRange" type="range" min="2" max="57" step="1" value="57"></span>
+      <button type="button" id="buildBtn">Build dataset</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button type="button" class="secondary" data-preset="Hi my name is Nitish">Preset: Hi my name is Nitish</button>
+      <button type="button" class="secondary" data-preset="I live in Gurgaon">Preset: I live in Gurgaon</button>
+      <button type="button" class="secondary" data-preset="mail us once you make the payment">Preset: mail us once you make the payment</button>
+    </div>
+    <p class="note">Video defaults: longest sequence (max length) = 57, so each input row has 56 words (57 − 1, last word held out as the target). Lower the max length to see shorter padded rows; raise it back to 57 to match the video. Token ids below are <span class="warn">illustrative</span> (assigned in first-seen order) except the video's own examples, which are used where they appear: “Hi” = 93, “my” = 1, “name” = 13 (from [93, 1] and [93, 1, 13]), and “mail” = 61.</p>
+  </div>
+
+  <div class="card">
+    <h2>2 · Tokenizer (words → ids)</h2>
+    <p class="note">Keras <code>Tokenizer</code> fitted with <code>fit_on_texts</code>; index 0 is reserved for padding. In the video the document gives 282 unique words, so the vocabulary size used is 283. Here the demo vocabulary comes from your typed sentence only.</p>
+    <div class="formula" id="vocabLine">Demo vocabulary: —</div>
+    <table>
+      <tr><th>Word</th><th>Token id</th><th>Source</th></tr>
+      <tbody id="vocabBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>3 · Prefix pairs (input → next word)</h2>
+    <p class="note">Video code: for <code>i</code> in <code>range(1, len(tokenized))</code>, take <code>tokenized[:i+1]</code>. Each prefix sequence splits into X (all but the last token) and y (the last token). A sentence of <span id="wordCountNote">5</span> words therefore gives <span id="pairCountNote">4</span> prefix sequences.</p>
+    <div class="formula" id="pairSummary">—</div>
+    <table>
+      <tr><th>#</th><th>Input (prefix words)</th><th>Output (next word)</th><th>Tokenised prefix</th></tr>
+      <tbody id="pairsBody"></tbody>
+    </table>
+    <p class="note">As stated in the video notes for “Hi my name is Nitish”: “Hi” → “my”, “Hi my” → “name”, “Hi my name” → “Nitish” (3 pairs listed). The builder above follows the notes' code loop, which yields one sequence per prefix length; for a 5-word sentence that is 4 sequences (the extra one predicts “is” from “Hi my name”). Both views are shown so you can compare the stated example with the code.</p>
+  </div>
+
+  <div class="card">
+    <h2>4 · Pre-padding and the X / y split</h2>
+    <p class="note"><code>pad_sequences</code> with <code>padding='pre'</code> adds zeros at the front. Video example: [93, 1] → 55 zeros + [93, 1] = length 57. Then <code>X = padded[:, :-1]</code> and <code>y = padded[:, -1]</code>, with <code>to_categorical</code> one-hot encoding y.</p>
+    <div class="formula" id="shapeLine">—</div>
+    <table>
+      <tr><th>Prefix sequence</th><th>Pre-padded row (summary)</th><th>X row (first 56 cols at max 57)</th><th>y</th></tr>
+      <tbody id="padBody"></tbody>
+    </table>
+    <p class="note" id="splitNote">—</p>
+  </div>
+
+  <div class="card">
+    <h2>5 · Architecture shape calculator</h2>
+    <p class="note">Video architecture: <code>Embedding(283, 100, input_length=56)</code> → <code>LSTM(150)</code> → <code>Dense(283, activation='softmax')</code>, loss <code>categorical_crossentropy</code>, optimizer <code>adam</code>. Change any size and watch the shapes update. Input length defaults to max length − 1 (56 when max length is 57); edit it directly to override.</p>
+    <div class="row">
+      <span><label for="vocabNum">Vocabulary: </label><input id="vocabNum" type="number" min="2" max="50000" step="1" value="283"></span>
+      <span><label for="embNum">Embedding dim: </label><input id="embNum" type="number" min="1" max="1024" step="1" value="100"></span>
+      <span><label for="lstmNum">LSTM units: </label><input id="lstmNum" type="number" min="1" max="2048" step="1" value="150"></span>
+      <span><label for="inLenNum">Input length: </label><input id="inLenNum" type="number" min="1" max="512" step="1" value="56"></span>
+    </div>
+    <div class="formula" style="margin-top:10px" id="archLine">—</div>
+    <table>
+      <tr><th>Stage</th><th>Shape (one row)</th><th>Weights / notes</th></tr>
+      <tbody id="archBody"></tbody>
+    </table>
+    <p class="note">Full training set in the video: X is 863 × 56 and y one-hot is 863 × 283 (863 prefix examples). One-hot width always equals the vocabulary size — that is why this is classification over 283 classes, not regression (a predicted 2.1 maps to no word).</p>
+  </div>
+
+  <div class="card">
+    <h2>6 · The video's trained result (not computed live)</h2>
+    <p class="note">These numbers come from the video's trained model on the 3–4 page CampusX mentorship FAQ document. They are quoted here for checking; the builder above does not train or predict.</p>
+    <table>
+      <tr><th>Item</th><th>Video value</th></tr>
+      <tr><td>Vocabulary</td><td>282 unique words; 283 with padding index 0</td></tr>
+      <tr><td>Max length / input length</td><td>57 / 56</td></tr>
+      <tr><td>Training shapes</td><td>X: 863 × 56 · y one-hot: 863 × 283</td></tr>
+      <tr><td>Architecture</td><td>Embedding(283 → 100) → LSTM(150) → Dense(283, softmax)</td></tr>
+      <tr><td>Training</td><td><code>model.fit(X, y, epochs=100)</code> → training accuracy ≈ 94% (validation would be poor — overfitting)</td></tr>
+      <tr><td>One-step prediction</td><td>Seed “mail” (token 61) → predicted next word “us”</td></tr>
+      <tr><td>Loop generation (5 steps)</td><td>“mail us once you make the payment”</td></tr>
+    </table>
+    <p class="note">Prediction steps in the video: tokenise the seed with <code>texts_to_sequences</code>, pre-pad to length 56 with <code>pad_sequences</code>, <code>model.predict</code> → 283 probabilities, <code>np.argmax</code> → index, map back via <code>tokenizer.word_index</code>, append the word, repeat. Improve performance by (1) more data, (2) hyperparameter tuning, (3) advanced architectures (stacked / bidirectional LSTMs, Transformers).</p>
+  </div>
+
+  <p class="note">Numbers to check: [93, 1] pre-padded to 57 needs 55 zeros (55 + 2 = 57); input length 56 = 57 − 1; embedding weights 283 × 100 = 28,300; X 863 × 56, y one-hot 863 × 283; 100 epochs ≈ 94% training accuracy; “mail” (61) → “us” → “mail us once you make the payment”. Next video: Day 64 — GRU.</p>
+</div>
+
+<script>
+"use strict";
+
+// Video's own token ids (from the notes). Keys are lowercased words.
+var NOTES_IDS = { "hi": 93, "my": 1, "name": 13, "mail": 61 };
+
+function tokenizeSentence(text) {
+  // Lowercase, strip punctuation to spaces, split on whitespace (Keras-like for this demo).
+  var cleaned = String(text || "").toLowerCase().replace(/[^a-z0-9\s']/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) { return []; }
+  return cleaned.split(" ");
+}
+
+function buildVocab(words) {
+  // Returns { wordToId: {word:id}, entries: [{word,id,source}] }.
+  // Notes ids are honoured where present; other words get illustrative ids
+  // in first-seen order, skipping ids already used. Id 0 is padding.
+  var wordToId = {};
+  var used = { 0: true };
+  var entries = [];
+  var nextIllustrative = 2; // 1 is taken by "my" in the notes; start after it and skip collisions
+  var i, w, id, source;
+  for (i = 0; i < words.length; i++) {
+    w = words[i];
+    if (Object.prototype.hasOwnProperty.call(wordToId, w)) { continue; }
+    if (Object.prototype.hasOwnProperty.call(NOTES_IDS, w)) {
+      id = NOTES_IDS[w];
+      source = "Video notes";
+    } else {
+      while (used[nextIllustrative]) { nextIllustrative++; }
+      id = nextIllustrative;
+      nextIllustrative++;
+      source = "Illustrative (first-seen order)";
+    }
+    wordToId[w] = id;
+    used[id] = true;
+    entries.push({ word: w, id: id, source: source });
+  }
+  return { wordToId: wordToId, entries: entries };
+}
+
+function wordsToIds(words, wordToId) {
+  var ids = [];
+  for (var i = 0; i < words.length; i++) { ids.push(wordToId[words[i]]); }
+  return ids;
+}
+
+function buildPrefixes(tokenized) {
+  // Video code: for i in range(1, len(tokenized)): append tokenized[:i+1]
+  var prefixes = [];
+  for (var i = 1; i < tokenized.length; i++) {
+    prefixes.push(tokenized.slice(0, i + 1));
+  }
+  return prefixes;
+}
+
+function padPre(seq, maxLen) {
+  // Pre-padding with zeros to maxLen. If seq is longer, keep the last maxLen (Keras truncates from the front by default for pre-padding setups; here we keep the tail so the target stays last).
+  if (seq.length >= maxLen) { return seq.slice(seq.length - maxLen); }
+  var zeros = [];
+  for (var i = 0; i < maxLen - seq.length; i++) { zeros.push(0); }
+  return zeros.concat(seq);
+}
+
+function splitXY(paddedRows) {
+  // X = all but last column, y = last column.
+  var X = [], y = [];
+  for (var i = 0; i < paddedRows.length; i++) {
+    X.push(paddedRows[i].slice(0, paddedRows[i].length - 1));
+    y.push(paddedRows[i][paddedRows[i].length - 1]);
+  }
+  return { X: X, y: y };
+}
+
+function archShapes(vocab, embDim, lstmUnits, inputLen) {
+  return {
+    inputShape: [inputLen],
+    embOutShape: [inputLen, embDim],
+    embWeights: vocab * embDim,
+    lstmOutShape: [lstmUnits],
+    denseOutShape: [vocab],
+    denseWeightShape: [lstmUnits, vocab]
+  };
+}
+
+function fmtShape(shape) {
+  return "(" + shape.join(", ") + (shape.length === 1 ? "," : "") + ")";
+}
+
+function summarizePadded(padded, originalLen) {
+  var zeros = padded.length - originalLen;
+  if (zeros < 0) { zeros = 0; }
+  var tail = padded.slice(padded.length - originalLen);
+  if (zeros === 0) { return "[" + tail.join(", ") + "]"; }
+  return zeros + " zeros + [" + tail.join(", ") + "]";
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    NOTES_IDS: NOTES_IDS,
+    tokenizeSentence: tokenizeSentence,
+    buildVocab: buildVocab,
+    wordsToIds: wordsToIds,
+    buildPrefixes: buildPrefixes,
+    padPre: padPre,
+    splitXY: splitXY,
+    archShapes: archShapes
+  };
+}
+
+if (typeof document !== "undefined") {
+  (function () {
+    function el(id) { return document.getElementById(id); }
+    function esc(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+    function clampInt(v, lo, hi, fallback) {
+      var n = parseInt(v, 10);
+      if (isNaN(n)) { return fallback; }
+      if (n < lo) { return lo; }
+      if (n > hi) { return hi; }
+      return n;
+    }
+
+    function render() {
+      var text = el("sentenceInput").value;
+      var maxLen = clampInt(el("maxLenNum").value, 2, 57, 57);
+      el("maxLenNum").value = maxLen;
+      el("maxLenRange").value = maxLen;
+
+      var words = tokenizeSentence(text);
+      var vocabInfo = buildVocab(words);
+      var wordToId = vocabInfo.wordToId;
+      var tokenized = wordsToIds(words, wordToId);
+      var prefixes = buildPrefixes(tokenized);
+      var paddedRows = prefixes.map(function (p) { return padPre(p, maxLen); });
+      var split = splitXY(paddedRows);
+
+      // Vocab table
+      var demoVocabSize = vocabInfo.entries.length + 1; // + padding 0
+      el("vocabLine").textContent = words.length === 0
+        ? "Demo vocabulary: type a sentence with at least 2 words."
+        : "Demo vocabulary: " + vocabInfo.entries.length + " unique word(s) + padding 0 = " + demoVocabSize + "  ·  Video document: 282 unique words + padding 0 = 283";
+      var vb = "";
+      if (vocabInfo.entries.length === 0) {
+        vb = "<tr><td colspan=\"3\">No words yet.</td></tr>";
+      } else {
+        vocabInfo.entries.forEach(function (e) {
+          vb += "<tr><td>" + esc(e.word) + "</td><td class=\"mono\">" + e.id + "</td><td>" + esc(e.source) + "</td></tr>";
+        });
+      }
+      el("vocabBody").innerHTML = vb;
+
+      // Pairs table
+      el("wordCountNote").textContent = words.length;
+      el("pairCountNote").textContent = prefixes.length;
+      el("pairSummary").textContent = words.length < 2
+        ? "Need at least 2 words to make a pair (input + next word)."
+        : "Sentence tokens: [" + tokenized.join(", ") + "]  →  " + prefixes.length + " prefix sequence(s)  ·  max length = " + maxLen + "  ·  input length = " + (maxLen - 1);
+      var pb = "";
+      if (prefixes.length === 0) {
+        pb = "<tr><td colspan=\"4\">No pairs yet — add more words.</td></tr>";
+      } else {
+        prefixes.forEach(function (pref, idx) {
+          var inputWords = words.slice(0, pref.length - 1).join(" ");
+          var outputWord = words[pref.length - 1];
+          pb += "<tr><td>" + (idx + 1) + "</td><td>“" + esc(inputWords) + "”</td><td>“" + esc(outputWord) + "”</td><td class=\"mono\">[" + pref.join(", ") + "]</td></tr>";
+        });
+      }
+      el("pairsBody").innerHTML = pb;
+
+      // Padding / split table
+      var n = paddedRows.length;
+      el("shapeLine").textContent = n === 0
+        ? "Padded: — · X: — · y: — · y one-hot: —"
+        : "Padded: " + n + " × " + maxLen + "  ·  X: " + n + " × " + (maxLen - 1) + "  ·  y: " + n + "  ·  y one-hot (video vocab 283): " + n + " × 283";
+      var db = "";
+      if (n === 0) {
+        db = "<tr><td colspan=\"4\">No rows yet.</td></tr>";
+      } else {
+        paddedRows.forEach(function (row, idx) {
+          var orig = prefixes[idx];
+          var xRow = split.X[idx];
+          var xZeros = xRow.length - (orig.length - 1);
+          var xTail = xRow.slice(xRow.length - (orig.length - 1));
+          var xSummary = (xZeros > 0 ? xZeros + " zeros + " : "") + "[" + xTail.join(", ") + "]";
+          db += "<tr><td class=\"mono\">[" + orig.join(", ") + "]</td><td class=\"mono\">" + esc(summarizePadded(row, orig.length)) + "</td><td class=\"mono\">" + esc(xSummary) + "</td><td class=\"mono\">" + split.y[idx] + " (“" + esc(words[orig.length - 1]) + "”)</td></tr>";
+        });
+      }
+      el("padBody").innerHTML = db;
+      el("splitNote").textContent = n === 0
+        ? "Video check: [93, 1] at max length 57 → 55 zeros + [93, 1]; X row = 55 zeros + [93] (56 values), y = 1."
+        : "Check: each padded row has length " + maxLen + "; each X row has length " + (maxLen - 1) + " (= max length − 1). Video check: [93, 1] at max length 57 → 55 zeros + [93, 1]; X row = 55 zeros + [93] (56 values), y = 1 (“my”). Full video set: X 863 × 56, y one-hot 863 × 283.";
+
+      renderArch();
+    }
+
+    function renderArch() {
+      var vocab = clampInt(el("vocabNum").value, 2, 50000, 283);
+      var emb = clampInt(el("embNum").value, 1, 1024, 100);
+      var lstm = clampInt(el("lstmNum").value, 1, 2048, 150);
+      var inLen = clampInt(el("inLenNum").value, 1, 512, 56);
+      el("vocabNum").value = vocab; el("embNum").value = emb; el("lstmNum").value = lstm; el("inLenNum").value = inLen;
+      var s = archShapes(vocab, emb, lstm, inLen);
+      el("archLine").textContent = "Embedding(" + vocab + ", " + emb + ", input_length=" + inLen + ") → LSTM(" + lstm + ") → Dense(" + vocab + ", activation='softmax')  ·  " + fmtShape(s.inputShape) + " → " + fmtShape(s.embOutShape) + " → " + fmtShape(s.lstmOutShape) + " → " + fmtShape(s.denseOutShape);
+      var rows = "";
+      rows += "<tr><td>Input row</td><td class=\"mono\">" + fmtShape(s.inputShape) + "</td><td>" + inLen + " token ids (pre-padded)</td></tr>";
+      rows += "<tr><td>Embedding</td><td class=\"mono\">" + fmtShape(s.inputShape) + " → " + fmtShape(s.embOutShape) + "</td><td>Weights " + vocab + " × " + emb + " = " + s.embWeights.toLocaleString("en-IN") + "; each word → " + emb + "-dim vector</td></tr>";
+      rows += "<tr><td>LSTM</td><td class=\"mono\">" + fmtShape(s.embOutShape) + " → " + fmtShape(s.lstmOutShape) + "</td><td>" + inLen + " timesteps; final hidden state is " + lstm + "-dim (" + lstm + " units)</td></tr>";
+      rows += "<tr><td>Dense + softmax</td><td class=\"mono\">" + fmtShape(s.lstmOutShape) + " → " + fmtShape(s.denseOutShape) + "</td><td>Weight matrix " + fmtShape(s.denseWeightShape) + "; one probability per vocabulary word; argmax is the prediction</td></tr>";
+      el("archBody").innerHTML = rows;
+    }
+
+    el("buildBtn").addEventListener("click", render);
+    el("sentenceInput").addEventListener("input", render);
+    el("maxLenNum").addEventListener("input", function () {
+      var v = clampInt(el("maxLenNum").value, 2, 57, 57);
+      el("maxLenRange").value = v;
+      el("inLenNum").value = v - 1;
+      render();
+    });
+    el("maxLenRange").addEventListener("input", function () {
+      el("maxLenNum").value = el("maxLenRange").value;
+      el("inLenNum").value = parseInt(el("maxLenRange").value, 10) - 1;
+      render();
+    });
+    ["vocabNum", "embNum", "lstmNum", "inLenNum"].forEach(function (id) {
+      el(id).addEventListener("input", renderArch);
+    });
+    document.querySelectorAll("[data-preset]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        el("sentenceInput").value = btn.getAttribute("data-preset");
+        render();
+      });
+    });
+    render();
+  })();
+}
+</script>
+</body>
+</html>

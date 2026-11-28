@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 36 — AdaGrad Valley Explorer: Per-Parameter Learning Rates</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #0b1220; --text: #e2e8f0; --muted: #94a3b8;
+    --accent: #38bdf8; --good: #4ade80; --bad: #f43f5e; --warn: #fbbf24;
+    --border: #334155;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.55;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 18px 48px; }
+  h1 { font-size: 1.55rem; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: 0.98rem; }
+  .rule {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 16px; margin-bottom: 18px; font-size: 1.0rem;
+  }
+  .rule code { color: var(--accent); font-size: 1.02rem; }
+  .controls {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; margin-bottom: 18px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .row:last-child { margin-bottom: 0; }
+  label { font-weight: 600; }
+  input[type="range"] { flex: 1 1 220px; accent-color: var(--accent); height: 28px; }
+  .lr-val { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent); min-width: 64px; }
+  button {
+    background: #1e293b; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 14px; font-size: 0.95rem; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #082f49; font-weight: 700; border-color: var(--accent); }
+  button.primary { background: var(--good); color: #052e16; font-weight: 700; border-color: var(--good); }
+  .preset-note { color: var(--muted); font-size: 0.88rem; }
+  .panels { display: grid; grid-template-columns: 1.25fr 1fr; gap: 18px; }
+  @media (max-width: 820px) { .panels { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+  }
+  .card h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  canvas { width: 100%; height: auto; display: block; background: #0f172a; border-radius: 6px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+  @media (max-width: 640px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .stat .k { color: var(--muted); font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .v { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .status {
+    margin-top: 14px; border-radius: 10px; padding: 12px 16px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel);
+  }
+  .status.good { border-color: var(--good); color: var(--good); }
+  .status.bad { border-color: var(--bad); color: var(--bad); }
+  .status.warn { border-color: var(--warn); color: var(--warn); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 0.9rem; }
+  .legend span::before { content: "● "; }
+  .lg-gd { color: var(--bad); } .lg-ada { color: var(--good); } .lg-min { color: var(--accent); }
+  .explainer { margin-top: 22px; }
+  .explainer h2 { font-size: 1.15rem; }
+  .explainer p, .explainer li { color: var(--text); }
+  .explainer code { color: var(--accent); }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 0.95rem; }
+  th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+  th { background: #1e293b; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 36 — AdaGrad Valley Explorer</h1>
+  <p class="sub">Sparse features stretch the loss surface into a long valley. Batch gradient descent (one shared learning rate) wastes time in it; AdaGrad gives each parameter its own learning rate and cuts diagonally to the minimum — but its effective rate only shrinks, so it eventually stalls. Run both optimizers side by side and watch.</p>
+
+  <div class="rule">
+    AdaGrad update (per parameter): <code>w<sub>t+1</sub> = w<sub>t</sub> − [α / √(G<sub>t</sub> + ε)] · ∂L/∂w</code>,
+    with <code>G<sub>t</sub> = G<sub>t−1</sub> + (∂L/∂w)²</code> — the running sum of squared gradients.
+    The gradients follow the video: <code>∂L/∂w = 2(y − ŷ)·x</code> (zero when x = 0) and <code>∂L/∂b = 2(y − ŷ)·1</code>.
+  </div>
+
+  <div class="controls">
+    <div class="row">
+      <label for="alpha">Base learning rate α</label>
+      <input type="range" id="alpha" min="0.05" max="1.0" step="0.05" value="0.4">
+      <span class="lr-val" id="alphaVal">0.40</span>
+    </div>
+    <div class="row">
+      <label>Feature type</label>
+      <button id="sparseBtn" class="active">Sparse feature ON (elongated valley)</button>
+      <button id="normalBtn">Normal features (circular bowl)</button>
+      <span class="preset-note">Sparse ON: λ<sub>w</sub> = 0.05 (almost flat along w), λ<sub>b</sub> = 4.0 (steep along b). Normal: λ<sub>w</sub> = λ<sub>b</sub> = 1.0.</span>
+    </div>
+    <div class="row">
+      <button id="stepBtn">Step ×1</button>
+      <button id="step10Btn">Step ×10</button>
+      <button id="runBtn" class="primary">Run</button>
+      <button id="resetBtn">Reset</button>
+      <span class="preset-note">Both optimizers start from the same point (w = 3.0, b = 2.5). Changing α or the feature type resets the run.</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <div class="card">
+      <h2>Loss contours over (w, b) — descent paths</h2>
+      <canvas id="contourCanvas" width="640" height="560"></canvas>
+      <div class="legend">
+        <span class="lg-gd">Batch GD — shared α</span>
+        <span class="lg-ada">AdaGrad — per-parameter α</span>
+        <span class="lg-min">Minimum (0, 0)</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>AdaGrad's effective learning rates α / √(G<sub>t</sub> + ε)</h2>
+      <canvas id="lrCanvas" width="520" height="300"></canvas>
+      <p class="preset-note">Watch the sparse parameter w keep a larger effective rate than the bias b — and both decay toward 0 as G<sub>t</sub> keeps growing. That decay is why AdaGrad stalls.</p>
+      <h2 style="margin-top:14px;">Loss vs step</h2>
+      <canvas id="lossCanvas" width="520" height="200"></canvas>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Step</div><div class="v" id="statStep">0</div></div>
+    <div class="stat"><div class="k">Loss — batch GD</div><div class="v" id="statLossGd">—</div></div>
+    <div class="stat"><div class="k">Loss — AdaGrad</div><div class="v" id="statLossAda">—</div></div>
+    <div class="stat"><div class="k">G<sub>t</sub> (w / b)</div><div class="v" id="statG">0.00 / 0.00</div></div>
+    <div class="stat"><div class="k">Effective LR — w (sparse)</div><div class="v" id="statEffW">—</div></div>
+    <div class="stat"><div class="k">Effective LR — b (bias)</div><div class="v" id="statEffB">—</div></div>
+    <div class="stat"><div class="k">Position — GD (w, b)</div><div class="v" id="statPosGd">(3.00, 2.50)</div></div>
+    <div class="stat"><div class="k">Position — AdaGrad (w, b)</div><div class="v" id="statPosAda">(3.00, 2.50)</div></div>
+  </div>
+
+  <div class="status" id="statusBox">Press Step or Run. With the sparse feature ON, batch GD should dive in the b direction first and then crawl along w, while AdaGrad heads diagonally to the minimum.</div>
+
+  <div class="explainer">
+    <h2>What to try</h2>
+    <ul>
+      <li><strong>Sparse ON, α = 0.40, Run:</strong> batch GD (red) drops almost straight down in b, then crawls along the valley floor in w. AdaGrad (green) balances the two updates and takes the diagonal shortcut — it reaches a lower loss in the same number of steps.</li>
+      <li><strong>Normal features:</strong> the bowl is circular, both optimizers descend similarly, and AdaGrad's advantage mostly disappears — its per-parameter rates matter most when the gradients are very unbalanced.</li>
+      <li><strong>Run for a long time:</strong> AdaGrad's effective learning rates (right panel) keep shrinking because G<sub>t</sub> only grows. Eventually the updates become tiny and progress stalls before the minimum — the flaw RMSProp and Adam fix next.</li>
+      <li><strong>Small α (0.05):</strong> everything crawls. <strong>Large α (1.0):</strong> batch GD overshoots in the steep b direction, while AdaGrad's dividing by √(G<sub>t</sub> + ε) keeps its steps controlled.</li>
+    </ul>
+    <h2>Why the sparse weight barely moves under plain GD</h2>
+    <table>
+      <tr><th>Parameter</th><th>Gradient multiplier</th><th>On sparse data</th><th>Update under shared α</th></tr>
+      <tr><td>w (sparse feature, e.g. "from IIT")</td><td>x</td><td>Most rows have x = 0, so the gradient is zero for most rows</td><td>Tiny — barely moves</td></tr>
+      <tr><td>b (bias)</td><td>1</td><td>The multiplier is never zero</td><td>Large — races ahead</td></tr>
+    </table>
+    <p>AdaGrad fixes this by dividing α by √(G<sub>t</sub> + ε) separately for each parameter: the bias accumulates large squared gradients, so its effective rate becomes small; the sparse weight accumulates tiny ones, so its effective rate stays large. The two updates become comparable in size.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- Model: L(w,b) = 0.5 * (lamW*w^2 + lamB*b^2); grad = (lamW*w, lamB*b).
+// Sparse ON: lamW = 0.05 (almost flat along w — sparse feature), lamB = 4.0 (steep along b).
+// Normal: lamW = lamB = 1.0 (circular bowl).
+var EPS = 1e-8;
+var START = { w: 3.0, b: 2.5 };
+var state = null;
+
+function lam() { return state.sparse ? { w: 0.05, b: 4.0 } : { w: 1.0, b: 1.0 }; }
+function lossAt(w, b) { var l = lam(); return 0.5 * (l.w * w * w + l.b * b * b); }
+function gradAt(w, b) { var l = lam(); return { w: l.w * w, b: l.b * b }; }
+
+function reset() {
+  var alpha = parseFloat(document.getElementById("alpha").value);
+  state = {
+    alpha: alpha,
+    sparse: document.getElementById("sparseBtn").classList.contains("active"),
+    step: 0,
+    gd: { w: START.w, b: START.b, path: [[START.w, START.b]], losses: [lossAt(START.w, START.b)] },
+    ada: { w: START.w, b: START.b, Gw: 0, Gb: 0, path: [[START.w, START.b]], losses: [lossAt(START.w, START.b)], effW: [], effB: [] },
+    running: false
+  };
+  drawAll();
+  setStatus("", "Press Step or Run. With the sparse feature ON, batch GD should dive in the b direction first and then crawl along w, while AdaGrad heads diagonally to the minimum.");
+}
+
+function stepOnce() {
+  var a = state.alpha;
+  // Batch GD: one shared learning rate for every parameter.
+  var g = gradAt(state.gd.w, state.gd.b);
+  state.gd.w -= a * g.w;
+  state.gd.b -= a * g.b;
+  state.gd.path.push([state.gd.w, state.gd.b]);
+  state.gd.losses.push(lossAt(state.gd.w, state.gd.b));
+  // AdaGrad: G_t accumulates squared gradients per parameter;
+  // effective rate alpha / sqrt(G_t + eps) shrinks as G_t grows.
+  var ga = gradAt(state.ada.w, state.ada.b);
+  state.ada.Gw += ga.w * ga.w;
+  state.ada.Gb += ga.b * ga.b;
+  var effW = a / Math.sqrt(state.ada.Gw + EPS);
+  var effB = a / Math.sqrt(state.ada.Gb + EPS);
+  state.ada.w -= effW * ga.w;
+  state.ada.b -= effB * ga.b;
+  state.ada.path.push([state.ada.w, state.ada.b]);
+  state.ada.losses.push(lossAt(state.ada.w, state.ada.b));
+  state.ada.effW.push(effW);
+  state.ada.effB.push(effB);
+  state.step += 1;
+}
+
+function setStatus(cls, msg) {
+  var box = document.getElementById("statusBox");
+  box.className = "status" + (cls ? " " + cls : "");
+  box.textContent = msg;
+}
+
+function updateStatus() {
+  var lg = state.gd.losses[state.gd.losses.length - 1];
+  var la = state.ada.losses[state.ada.losses.length - 1];
+  if (state.step === 0) return;
+  var effW = state.ada.effW[state.ada.effW.length - 1];
+  var effB = state.ada.effB[state.ada.effB.length - 1];
+  if (la < 0.01 && lg >= 0.01) {
+    setStatus("good", "AdaGrad has essentially reached the minimum (loss " + la.toFixed(4) + ") while batch GD is still at loss " + lg.toFixed(4) + " — the diagonal shortcut beat the L-shaped path.");
+  } else if (effW < 0.01 && effB < 0.01 && la >= 0.01) {
+    setStatus("warn", "AdaGrad is stalling: G_t has grown so large that both effective learning rates are below 0.01, so the updates are tiny even though the loss is still " + la.toFixed(4) + ". This is AdaGrad's fatal flaw.");
+  } else if (la < lg) {
+    setStatus("good", "Step " + state.step + ": AdaGrad's loss (" + la.toFixed(4) + ") is below batch GD's (" + lg.toFixed(4) + "). The sparse weight's effective rate (" + effW.toFixed(4) + ") is larger than the bias's (" + effB.toFixed(4) + "), so its updates stay comparable.");
+  } else {
+    setStatus("", "Step " + state.step + ": batch GD loss " + lg.toFixed(4) + ", AdaGrad loss " + la.toFixed(4) + ". Keep stepping — in the elongated valley AdaGrad's balanced updates pull ahead.");
+  }
+}
+
+// ---- Drawing ----
+function drawContours() {
+  var cv = document.getElementById("contourCanvas");
+  var ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height;
+  var xMin = -3.6, xMax = 3.6, yMin = -3.2, yMax = 3.2;
+  function X(w) { return (w - xMin) / (xMax - xMin) * W; }
+  function Y(b) { return H - (b - yMin) / (yMax - yMin) * H; }
+  ctx.clearRect(0, 0, W, H);
+  // contour bands
+  var bands = [0.05, 0.2, 0.5, 1.0, 2.0, 3.5, 5.5, 8.0];
+  var cols = ["#0b1220", "#1e1b4b", "#312e81", "#1e3a5f", "#155e75", "#0f766e", "#65a30d", "#a3a31c"];
+  var cell = 8;
+  for (var px = 0; px < W; px += cell) {
+    for (var py = 0; py < H; py += cell) {
+      var w = xMin + (px + cell / 2) / W * (xMax - xMin);
+      var b = yMax - (py + cell / 2) / H * (yMax - yMin);
+      var L = lossAt(w, b);
+      var ci = bands.length - 1;
+      for (var i = 0; i < bands.length; i++) { if (L <= bands[i]) { ci = i; break; } }
+      ctx.fillStyle = cols[ci];
+      ctx.fillRect(px, py, cell, cell);
+    }
+  }
+  // axes through minimum
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(X(0), 0); ctx.lineTo(X(0), H); ctx.moveTo(0, Y(0)); ctx.lineTo(W, Y(0)); ctx.stroke();
+  // paths
+  function drawPath(path, color) {
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath();
+    for (var i = 0; i < path.length; i++) {
+      var x = X(path[i][0]), y = Y(path[i][1]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = color;
+    for (var j = 0; j < path.length; j++) {
+      ctx.beginPath(); ctx.arc(X(path[j][0]), Y(path[j][1]), 3, 0, 2 * Math.PI); ctx.fill();
+    }
+  }
+  drawPath(state.gd.path, "#f43f5e");
+  drawPath(state.ada.path, "#4ade80");
+  // start + minimum markers
+  ctx.fillStyle = "#e2e8f0";
+  ctx.fillRect(X(START.w) - 5, Y(START.b) - 5, 10, 10);
+  ctx.font = "bold 13px sans-serif"; ctx.fillText("start", X(START.w) - 16, Y(START.b) - 12);
+  ctx.fillStyle = "#38bdf8";
+  ctx.beginPath(); ctx.arc(X(0), Y(0), 7, 0, 2 * Math.PI); ctx.fill();
+  ctx.fillText("minimum", X(0) + 10, Y(0) + 16);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.fillText("w →", W - 34, Y(0) - 8);
+  ctx.fillText("b ↑", X(0) + 8, 16);
+}
+
+function drawSeries(canvasId, series, yLabel, logScale) {
+  var cv = document.getElementById(canvasId);
+  var ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height;
+  var padL = 46, padR = 10, padT = 12, padB = 26;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, W, H);
+  var n = 0, lo = Infinity, hi = -Infinity;
+  series.forEach(function (s) {
+    n = Math.max(n, s.data.length);
+    s.data.forEach(function (v) {
+      var t = logScale ? Math.log10(Math.max(v, 1e-9)) : v;
+      if (t < lo) lo = t; if (t > hi) hi = t;
+    });
+  });
+  if (n < 2) {
+    ctx.fillStyle = "#94a3b8"; ctx.font = "13px sans-serif";
+    ctx.fillText("No steps yet — press Step or Run.", padL, H / 2);
+    return;
+  }
+  if (hi - lo < 1e-9) { hi = lo + 1; }
+  function X(i) { return padL + i / (n - 1) * (W - padL - padR); }
+  function Y(v) {
+    var t = logScale ? Math.log10(Math.max(v, 1e-9)) : v;
+    return padT + (hi - t) / (hi - lo) * (H - padT - padB);
+  }
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 1;
+  ctx.strokeRect(padL, padT, W - padL - padR, H - padT - padB);
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px sans-serif";
+  ctx.fillText(yLabel, 4, padT + 4);
+  ctx.fillText("step →", W - 52, H - 8);
+  series.forEach(function (s) {
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2.2; ctx.beginPath();
+    for (var i = 0; i < s.data.length; i++) {
+      var x = X(i), y = Y(s.data[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  });
+  // legend
+  var lx = padL + 8, ly = padT + 16;
+  ctx.font = "12px sans-serif";
+  series.forEach(function (s) {
+    ctx.fillStyle = s.color; ctx.fillRect(lx, ly - 9, 14, 3);
+    ctx.fillStyle = "#e2e8f0"; ctx.fillText(s.label, lx + 20, ly);
+    ly += 17;
+  });
+}
+
+function drawAll() {
+  drawContours();
+  drawSeries("lrCanvas", [
+    { data: state.ada.effW, color: "#4ade80", label: "w (sparse) — larger rate" },
+    { data: state.ada.effB, color: "#f43f5e", label: "b (bias) — smaller rate" }
+  ], "α/√(G_t+ε) (log)", true);
+  drawSeries("lossCanvas", [
+    { data: state.gd.losses, color: "#f43f5e", label: "batch GD loss" },
+    { data: state.ada.losses, color: "#4ade80", label: "AdaGrad loss" }
+  ], "loss (log)", true);
+  document.getElementById("statStep").textContent = state.step;
+  document.getElementById("statLossGd").textContent = state.gd.losses[state.gd.losses.length - 1].toFixed(4);
+  document.getElementById("statLossAda").textContent = state.ada.losses[state.ada.losses.length - 1].toFixed(4);
+  document.getElementById("statG").textContent = state.ada.Gw.toFixed(2) + " / " + state.ada.Gb.toFixed(2);
+  var n = state.ada.effW.length;
+  document.getElementById("statEffW").textContent = n ? state.ada.effW[n - 1].toFixed(4) : "—";
+  document.getElementById("statEffB").textContent = n ? state.ada.effB[n - 1].toFixed(4) : "—";
+  document.getElementById("statPosGd").textContent = "(" + state.gd.w.toFixed(2) + ", " + state.gd.b.toFixed(2) + ")";
+  document.getElementById("statPosAda").textContent = "(" + state.ada.w.toFixed(2) + ", " + state.ada.b.toFixed(2) + ")";
+  updateStatus();
+}
+
+function doSteps(k) { for (var i = 0; i < k; i++) stepOnce(); drawAll(); }
+
+var timer = null;
+function stopRun() {
+  if (timer) { clearInterval(timer); timer = null; }
+  state.running = false;
+  document.getElementById("runBtn").textContent = "Run";
+}
+
+document.getElementById("alpha").addEventListener("input", function () {
+  document.getElementById("alphaVal").textContent = parseFloat(this.value).toFixed(2);
+  stopRun(); reset();
+});
+document.getElementById("sparseBtn").addEventListener("click", function () {
+  this.classList.add("active"); document.getElementById("normalBtn").classList.remove("active");
+  stopRun(); reset();
+});
+document.getElementById("normalBtn").addEventListener("click", function () {
+  this.classList.add("active"); document.getElementById("sparseBtn").classList.remove("active");
+  stopRun(); reset();
+});
+document.getElementById("stepBtn").addEventListener("click", function () { doSteps(1); });
+document.getElementById("step10Btn").addEventListener("click", function () { doSteps(10); });
+document.getElementById("resetBtn").addEventListener("click", function () { stopRun(); reset(); });
+document.getElementById("runBtn").addEventListener("click", function () {
+  if (state.running) { stopRun(); return; }
+  state.running = true;
+  this.textContent = "Pause";
+  timer = setInterval(function () {
+    doSteps(1);
+    if (state.step >= 400) stopRun();
+  }, 120);
+});
+
+reset();
+</script>
+</body>
+</html>

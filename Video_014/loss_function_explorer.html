@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Loss Function Explorer — DL Day 14</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --mut:#94a3b8;
+          --acc:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --line:#334155; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 28px 18px 48px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--mut); margin: 0 0 22px; font-size: 15px; line-height: 1.5; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+          padding: 20px; margin-bottom: 20px; }
+  h2 { font-size: 19px; margin: 0 0 6px; }
+  h2 .tag { color: var(--acc); }
+  p { color: var(--mut); font-size: 14.5px; line-height: 1.55; margin: 6px 0 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-end; }
+  .ctl { flex: 1 1 200px; }
+  label { display: block; font-size: 13px; color: var(--mut); margin-bottom: 6px; }
+  label b { color: var(--text); font-size: 15px; }
+  input[type=range] { width: 100%; accent-color: var(--acc); }
+  input[type=number] { width: 84px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 15px; }
+  .nums { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  .num { flex: 1 1 140px; background: var(--bg); border: 1px solid var(--line);
+         border-radius: 10px; padding: 12px 14px; }
+  .num .k { font-size: 12.5px; color: var(--mut); }
+  .num .v { font-size: 24px; font-weight: 700; margin-top: 2px; }
+  .num .f { font-size: 12px; color: var(--mut); margin-top: 2px; }
+  .mse { color: var(--bad); } .mae { color: var(--good); } .hub { color: var(--acc); }
+  .bce { color: var(--warn); }
+  canvas { width: 100%; height: 260px; display: block; margin-top: 14px;
+           background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 14.5px; }
+  th { color: var(--mut); font-weight: 600; font-size: 13px; }
+  td input[type=range] { width: 130px; }
+  .btn { background: var(--acc); color: #082f49; border: none; border-radius: 8px;
+         padding: 8px 14px; font-size: 14px; font-weight: 700; cursor: pointer; margin: 4px 6px 0 0; }
+  .btn.ghost { background: transparent; color: var(--acc); border: 1px solid var(--acc); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--mut); border: none; padding: 8px 16px;
+                font-size: 14px; font-weight: 700; cursor: pointer; }
+  .seg button.on { background: var(--acc); color: #082f49; }
+  .note { font-size: 13.5px; color: var(--mut); border-left: 3px solid var(--warn);
+          padding: 2px 0 2px 12px; margin-top: 14px; line-height: 1.5; }
+  .foot { color: var(--mut); font-size: 13px; text-align: center; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Loss Function Explorer</h1>
+  <p class="sub">DL Day 14 — Loss Functions in Deep Learning (CampusX). Move the sliders and watch
+  how each loss punishes the same mistake. All numbers come from the video's own examples.</p>
+
+  <!-- 1. One point, three regression losses -->
+  <div class="card">
+    <h2><span class="tag">1.</span> One point, three regression losses</h2>
+    <p>True package <b>y</b> and predicted package <b>&#373;</b> for one student (LPA).
+    The error is y &minus; &#373;. MSE squares it, MAE takes its absolute value,
+    Huber is quadratic for small errors and linear past &delta;.</p>
+    <div class="row">
+      <div class="ctl"><label>True value y = <b id="yVal">6.3</b> LPA</label>
+        <input type="range" id="ySlider" min="0" max="10" step="0.1" value="6.3"></div>
+      <div class="ctl"><label>Predicted &#373; = <b id="pVal">6.1</b> LPA</label>
+        <input type="range" id="pSlider" min="0" max="10" step="0.1" value="6.1"></div>
+      <div class="ctl"><label>Huber &delta; = <b id="dVal">1.0</b></label>
+        <input type="range" id="dSlider" min="0.1" max="3" step="0.1" value="1"></div>
+    </div>
+    <div class="nums">
+      <div class="num"><div class="k">Error (y &minus; &#373;)</div><div class="v" id="errOut">+0.20</div><div class="f">LPA</div></div>
+      <div class="num"><div class="k">MSE (squared / L2)</div><div class="v mse" id="mseOut">0.04</div><div class="f">(y &minus; &#373;)&sup2;</div></div>
+      <div class="num"><div class="k">MAE (absolute / L1)</div><div class="v mae" id="maeOut">0.20</div><div class="f">|y &minus; &#373;|</div></div>
+      <div class="num"><div class="k">Huber (&delta; = <span id="dOut">1.0</span>)</div><div class="v hub" id="hubOut">0.02</div><div class="f">quadratic, then linear</div></div>
+    </div>
+    <canvas id="curveCanvas" width="880" height="260"></canvas>
+    <p style="margin-top:10px">The curves show loss vs error. The dot marks your current error.
+    Watch how the red MSE curve shoots up while MAE and Huber grow steadily.</p>
+    <button class="btn" id="outlierBtn">Video outlier: true 50, predicted 8 (error 42)</button>
+    <button class="btn ghost" id="resetPointBtn">Back to student 1 (6.3 vs 6.1)</button>
+    <div class="note" id="outlierNote" style="display:none">The outlier from the video — a student with
+      CGPA 8.1 whose package is 50 LPA while the model predicts 8 LPA. Error 42 &rarr; MSE = 42&sup2; = 1764,
+      while MAE charges only 42. One such point drags an MSE-trained model toward itself.</div>
+  </div>
+
+  <!-- 2. The video's four students: loss vs cost -->
+  <div class="card">
+    <h2><span class="tag">2.</span> Loss vs cost — the video's four students</h2>
+    <p>Loss is for <b>one</b> student. Cost is the <b>average of the losses</b> over all four.
+    Drag a predicted value and watch the cost move.</p>
+    <table>
+      <thead><tr><th>Student</th><th>True (LPA)</th><th>Predicted (LPA)</th><th>Squared loss</th></tr></thead>
+      <tbody id="studentRows"></tbody>
+    </table>
+    <div class="nums">
+      <div class="num"><div class="k">Cost J (mean of squared losses)</div><div class="v mse" id="costOut">0.0325</div><div class="f">MSE cost</div></div>
+      <div class="num"><div class="k">MAE cost</div><div class="v mae" id="maeCostOut">0.175</div><div class="f">LPA — same units as the package</div></div>
+      <div class="num"><div class="k">Huber cost (&delta; = 1)</div><div class="v hub" id="hubCostOut">0.0163</div><div class="f">mean Huber loss</div></div>
+    </div>
+    <button class="btn" id="resetStudentsBtn">Reset to the video's values</button>
+    <div class="note">Video values: true 6.3, 4.1, 3.5, 7.2 &nbsp;·&nbsp; predicted 6.1, 4.0, 3.7, 7.0
+      &nbsp;·&nbsp; J = &frac14; &times; (0.04 + 0.01 + 0.04 + 0.04) = <b>0.0325</b>.</div>
+  </div>
+
+  <!-- 3. Binary crossentropy -->
+  <div class="card">
+    <h2><span class="tag">3.</span> Binary crossentropy (log loss)</h2>
+    <p>Two classes only — placed (1) or not placed (0). The output neuron uses sigmoid, so the
+    prediction is a probability between 0 and 1. The more confident and wrong the prediction,
+    the larger the loss.</p>
+    <div class="row">
+      <div class="ctl"><label>True label y</label>
+        <div class="seg"><button id="y0Btn">0 — not placed</button><button id="y1Btn" class="on">1 — placed</button></div></div>
+      <div class="ctl"><label>Predicted probability &#373; = <b id="probVal">0.73</b></label>
+        <input type="range" id="probSlider" min="0.01" max="0.99" step="0.01" value="0.73"></div>
+    </div>
+    <div class="nums">
+      <div class="num"><div class="k">Binary crossentropy loss</div><div class="v bce" id="bceOut">0.31</div>
+        <div class="f">&minus;[y&thinsp;log(&#373;) + (1&minus;y)&thinsp;log(1&minus;&#373;)]</div></div>
+    </div>
+    <button class="btn" id="bceEx1">Video example 1: y = 1, &#373; = 0.73 &rarr; 0.31</button>
+    <button class="btn" id="bceEx2">Video example 2: y = 0, &#373; = 0.25 &rarr; 0.29</button>
+    <div class="note">Try &#373; = 0.99 with y = 0 — a confident wrong answer. The loss explodes,
+      which is exactly the behaviour that pushes the network to fix confident mistakes first.</div>
+  </div>
+
+  <p class="foot">Day 14 · Loss Functions in Deep Learning · CampusX 100 Days of Deep Learning ·
+  Next: Day 15 — Backpropagation Part 1</p>
+</div>
+
+<script>
+"use strict";
+// ---- loss math (same formulas as the video) ----
+function mseLoss(e) { return e * e; }
+function maeLoss(e) { return Math.abs(e); }
+function huberLoss(e, d) {
+  var a = Math.abs(e);
+  return a <= d ? 0.5 * e * e : d * (a - 0.5 * d);
+}
+function bceLoss(y, p) {
+  p = Math.min(Math.max(p, 1e-6), 1 - 1e-6);
+  return -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+}
+function fmt(n, d) { return Number(n).toFixed(d === undefined ? 4 : d); }
+function $(id) { return document.getElementById(id); }
+
+// ---- Section 1: one point ----
+var yS = $("ySlider"), pS = $("pSlider"), dS = $("dSlider");
+function updatePoint() {
+  var y = parseFloat(yS.value), p = parseFloat(pS.value), d = parseFloat(dS.value);
+  var e = y - p;
+  $("yVal").textContent = fmt(y, 1);
+  $("pVal").textContent = fmt(p, 1);
+  $("dVal").textContent = fmt(d, 1);
+  $("dOut").textContent = fmt(d, 1);
+  $("errOut").textContent = (e >= 0 ? "+" : "") + fmt(e, 2);
+  $("mseOut").textContent = fmt(mseLoss(e), 4);
+  $("maeOut").textContent = fmt(maeLoss(e), 4);
+  $("hubOut").textContent = fmt(huberLoss(e, d), 4);
+  drawCurves(e, d);
+}
+yS.addEventListener("input", function () { $("outlierNote").style.display = "none"; updatePoint(); });
+pS.addEventListener("input", function () { $("outlierNote").style.display = "none"; updatePoint(); });
+dS.addEventListener("input", updatePoint);
+$("outlierBtn").addEventListener("click", function () {
+  yS.max = 50; yS.value = 50; pS.max = 50; pS.value = 8;
+  $("outlierNote").style.display = "block"; updatePoint();
+});
+$("resetPointBtn").addEventListener("click", function () {
+  yS.max = 10; pS.max = 10; yS.value = 6.3; pS.value = 6.1; dS.value = 1;
+  $("outlierNote").style.display = "none"; updatePoint();
+});
+
+// ---- loss curves on canvas ----
+var cv = $("curveCanvas"), ctx = cv.getContext("2d");
+function drawCurves(err, d) {
+  var W = cv.width, H = cv.height, padL = 46, padR = 14, padT = 14, padB = 30;
+  var x0 = -5, x1 = 5, yMax = 26;
+  function X(e) { return padL + (e - x0) / (x1 - x0) * (W - padL - padR); }
+  function Y(v) { return H - padB - v / yMax * (H - padT - padB); }
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, W, H);
+  // grid + axes
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  for (var g = 0; g <= 25; g += 5) {
+    ctx.beginPath(); ctx.moveTo(padL, Y(g)); ctx.lineTo(W - padR, Y(g)); ctx.stroke();
+    ctx.fillStyle = "#94a3b8"; ctx.font = "11px system-ui";
+    ctx.textAlign = "right"; ctx.fillText(String(g), padL - 6, Y(g) + 4);
+  }
+  ctx.strokeStyle = "#334155";
+  ctx.beginPath(); ctx.moveTo(X(0), padT); ctx.lineTo(X(0), H - padB); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(padL, Y(0)); ctx.lineTo(W - padR, Y(0)); ctx.stroke();
+  ctx.fillStyle = "#94a3b8"; ctx.textAlign = "center";
+  ctx.fillText("error 0", X(0), H - 10);
+  ctx.fillText("-5", X(-5), H - 10); ctx.fillText("5", X(5), H - 10);
+  // Huber switch lines
+  ctx.strokeStyle = "#fbbf24"; ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(X(d), padT); ctx.lineTo(X(d), H - padB); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(X(-d), padT); ctx.lineTo(X(-d), H - padB); ctx.stroke();
+  ctx.setLineDash([]);
+  function plot(fn, color) {
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath();
+    for (var e = -5; e <= 5; e += 0.05) {
+      var px = X(e), py = Y(Math.min(fn(e), yMax));
+      if (e === -5) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  plot(mseLoss, "#f43f5e");
+  plot(maeLoss, "#4ade80");
+  plot(function (e) { return huberLoss(e, d); }, "#38bdf8");
+  // marker at current error
+  if (err >= -5 && err <= 5) {
+    ctx.fillStyle = "#e2e8f0";
+    [[mseLoss, "#f43f5e"], [maeLoss, "#4ade80"], [function (e) { return huberLoss(e, d); }, "#38bdf8"]].forEach(function (pair) {
+      ctx.beginPath(); ctx.arc(X(err), Y(Math.min(pair[0](err), yMax)), 5, 0, 2 * Math.PI);
+      ctx.fillStyle = pair[1]; ctx.fill();
+      ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.5; ctx.stroke();
+    });
+  }
+}
+
+// ---- Section 2: four students ----
+var TRUE4 = [6.3, 4.1, 3.5, 7.2];
+var PRED4 = [6.1, 4.0, 3.7, 7.0];
+var rowsEl = $("studentRows");
+var predInputs = [];
+TRUE4.forEach(function (t, i) {
+  var tr = document.createElement("tr");
+  tr.innerHTML = "<td>Student " + (i + 1) + "</td><td>" + t.toFixed(1) + "</td>" +
+    "<td><input type='range' min='0' max='10' step='0.1' value='" + PRED4[i] + "'> " +
+    "<b class='predVal'>" + PRED4[i].toFixed(1) + "</b></td>" +
+    "<td class='sqVal'>0.00</td>";
+  rowsEl.appendChild(tr);
+  predInputs.push(tr.querySelector("input"));
+  tr.querySelector("input").addEventListener("input", updateStudents);
+});
+function updateStudents() {
+  var sqs = [], abs = [], hub = [];
+  predInputs.forEach(function (inp, i) {
+    var p = parseFloat(inp.value);
+    inp.closest("tr").querySelector(".predVal").textContent = p.toFixed(1);
+    var e = TRUE4[i] - p;
+    sqs.push(e * e); abs.push(Math.abs(e)); hub.push(huberLoss(e, 1));
+    inp.closest("tr").querySelector(".sqVal").textContent = fmt(e * e, 4);
+  });
+  function mean(a) { return a.reduce(function (s, v) { return s + v; }, 0) / a.length; }
+  $("costOut").textContent = fmt(mean(sqs), 4);
+  $("maeCostOut").textContent = fmt(mean(abs), 4);
+  $("hubCostOut").textContent = fmt(mean(hub), 4);
+}
+$("resetStudentsBtn").addEventListener("click", function () {
+  predInputs.forEach(function (inp, i) { inp.value = PRED4[i]; });
+  updateStudents();
+});
+
+// ---- Section 3: binary crossentropy ----
+var bceY = 1, probS = $("probSlider");
+function updateBce() {
+  var p = parseFloat(probS.value);
+  $("probVal").textContent = fmt(p, 2);
+  $("bceOut").textContent = fmt(bceLoss(bceY, p), 2);
+  $("y0Btn").classList.toggle("on", bceY === 0);
+  $("y1Btn").classList.toggle("on", bceY === 1);
+}
+$("y0Btn").addEventListener("click", function () { bceY = 0; updateBce(); });
+$("y1Btn").addEventListener("click", function () { bceY = 1; updateBce(); });
+probS.addEventListener("input", updateBce);
+$("bceEx1").addEventListener("click", function () { bceY = 1; probS.value = 0.73; updateBce(); });
+$("bceEx2").addEventListener("click", function () { bceY = 0; probS.value = 0.25; updateBce(); });
+
+// ---- init ----
+updatePoint();
+updateStudents();
+updateBce();
+</script>
+</body>
+</html>

@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regularization Explorer — Day 26</title>
+<style>
+  body { background:#0f172a; color:#e2e8f0; font-family:system-ui, sans-serif; margin:0; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:#94a3b8; margin:0 0 12px; font-size:14px; max-width:860px; line-height:1.5; }
+  canvas { background:#0b1220; border:1px solid #334155; border-radius:8px; width:100%; max-width:860px; display:block; margin-bottom:12px; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; margin:14px 0; max-width:860px; }
+  .controls label { font-size:13px; color:#cbd5e1; display:flex; flex-direction:column; gap:4px; }
+  button { background:#38bdf8; color:#082f49; border:none; border-radius:6px; padding:8px 16px; font-weight:600; cursor:pointer; }
+  button.secondary { background:#1e293b; color:#e2e8f0; border:1px solid #475569; }
+  button.active { background:#4ade80; color:#052e16; }
+  input[type=range] { width:170px; }
+  input[type=number] { width:90px; background:#0b1220; color:#e2e8f0; border:1px solid #475569; border-radius:6px; padding:5px 8px; }
+  .stats { display:flex; flex-wrap:wrap; gap:10px; max-width:860px; margin-bottom:12px; }
+  .stat { background:#0b1220; border:1px solid #334155; border-radius:8px; padding:8px 12px; font-size:13px; min-width:150px; }
+  .stat b { display:block; font-size:17px; color:#38bdf8; }
+  .stat.good b { color:#4ade80; } .stat.bad b { color:#f43f5e; } .stat.warn b { color:#fbbf24; }
+  .note { color:#94a3b8; font-size:13px; max-width:860px; margin-top:12px; line-height:1.6; }
+  code { color:#fbbf24; }
+  h2 { font-size:16px; margin:18px 0 8px; max-width:860px; }
+</style>
+</head>
+<body>
+<h1>Regularization Explorer — Day 26</h1>
+<p class="sub">Regularization adds a penalty to the cost function so large weights cost extra and are pushed toward zero. Drag <b>lambda</b> and watch two things: (1) how a single weight decays under the update <code>w := (1 - alpha*lambda) w - alpha * dJ/dw</code> (gradient set to 0 here to isolate the decay), and (2) how the decision boundary goes from twisted (overfit) to clean to too simple (underfit). Presets use the video's numbers: L2 with lambda = 0.02, L1 with lambda = 0.068.</p>
+
+<h2>1. Weight decay: one weight over time</h2>
+<canvas id="decayPlot" width="860" height="340"></canvas>
+
+<div class="controls">
+  <button id="presetL2">Video L2 (lambda = 0.02)</button>
+  <button id="presetL1" class="secondary">Video L1 (lambda = 0.068)</button>
+  <button id="presetNone" class="secondary">No regularization (lambda = 0)</button>
+</div>
+<div class="controls">
+  <label>Mode
+    <span>
+      <button id="modeL2" class="active">L2 (weight decay)</button>
+      <button id="modeL1" class="secondary">L1 (sparse)</button>
+    </span>
+  </label>
+  <label>lambda <span id="lambdaVal">0.020</span>
+    <input type="range" id="lambdaSlider" min="0" max="0.15" value="0.02" step="0.001">
+  </label>
+  <label>alpha (learning rate) <span id="alphaVal">0.50</span>
+    <input type="range" id="alphaSlider" min="0.05" max="1" value="0.5" step="0.05">
+  </label>
+  <label>starting weight w0 <span id="w0Val">1.75</span>
+    <input type="range" id="w0Slider" min="-3" max="3" value="1.75" step="0.01">
+  </label>
+  <label>steps shown <span id="stepsVal">300</span>
+    <input type="range" id="stepsSlider" min="10" max="300" value="300" step="1">
+  </label>
+</div>
+
+<div class="stats">
+  <div class="stat">Decay factor (1 - alpha*lambda)<b id="stFactor">0.9900</b></div>
+  <div class="stat good">Weight after steps (selected mode)<b id="stFinal">—</b></div>
+  <div class="stat warn">Reaches exactly zero?<b id="stZero">—</b></div>
+  <div class="stat">Penalty for w0 (m below)<b id="stPenalty">—</b></div>
+  <label style="font-size:13px; color:#cbd5e1;">m (training examples, for penalty)
+    <input type="number" id="mInput" value="100" min="1" step="1">
+  </label>
+</div>
+
+<h2>2. Decision boundary: lambda controls complexity</h2>
+<canvas id="boundaryPlot" width="860" height="360"></canvas>
+<div class="stats">
+  <div class="stat" id="regimeBox">Regime<b id="stRegime">—</b></div>
+  <div class="stat">Boundary wiggliness<b id="stWiggle">—</b></div>
+</div>
+
+<p class="note">How to read it: with <code>lambda = 0</code> there is no penalty, so the weight never decays (factor = 1) and the boundary stays twisted — it chases every training point, including noise. At the video's <code>lambda = 0.02</code> (L2) the boundary is clean and the weight shrinks a little every update but never reaches zero — that is why L2 is called weight decay. Switch to L1 and the weight moves by a constant step each update, so it can land on exactly zero: many weights at zero means a sparse model with neurons eliminated. Push lambda very large and the boundary becomes too simple — the model slides from overfitting into underfitting. In the video's demo the first-layer weights (256 of them) collapsed from about [-2.78, 1.75] without regularization to about [-0.5, 0.3] with L2. Try starting weight 1.75 (the video's unregularized maximum) and -2.78 (its minimum). Biases are never regularized — weights only.</p>
+
+<script>
+"use strict";
+
+// ---- Core math (pure functions; spot-checked against the video's numbers) ----
+// L2 weight decay with gradient term = 0: w_t = w0 * (1 - alpha*lambda)^t
+function decayL2(w0, alpha, lambda, t) {
+  return w0 * Math.pow(1 - alpha * lambda, t);
+}
+// L1: constant step alpha*lambda toward zero, clamped at exactly 0.
+function decayL1(w0, alpha, lambda, t) {
+  var step = alpha * lambda * t;
+  if (w0 > 0) return Math.max(w0 - step, 0);
+  if (w0 < 0) return Math.min(w0 + step, 0);
+  return 0;
+}
+// Steps for L1 to reach exactly zero (Infinity if lambda = 0).
+function stepsToZeroL1(w0, alpha, lambda) {
+  if (w0 === 0) return 0;
+  if (alpha * lambda <= 0) return Infinity;
+  return Math.ceil(Math.abs(w0) / (alpha * lambda));
+}
+// Penalties: lambda/(2m) * sum(w^2)  and  lambda/(2m) * sum(|w|)
+function penaltyL2(weights, lambda, m) {
+  var s = 0;
+  for (var i = 0; i < weights.length; i++) s += weights[i] * weights[i];
+  return (lambda / (2 * m)) * s;
+}
+function penaltyL1(weights, lambda, m) {
+  var s = 0;
+  for (var i = 0; i < weights.length; i++) s += Math.abs(weights[i]);
+  return (lambda / (2 * m)) * s;
+}
+// Boundary wiggliness: 1 at lambda=0 (fully twisted), 0.2 at the video's
+// lambda=0.02 (mostly clean), 0 once lambda >= 0.025.
+function wiggliness(lambda) {
+  return Math.max(0, 1 - lambda / 0.025);
+}
+function regime(lambda) {
+  if (lambda <= 0) return "No regularization — overfit";
+  if (lambda < 0.01) return "Very weak — still overfit";
+  if (lambda <= 0.05) return "Regularized — clean boundary";
+  return "Very strong — underfit risk";
+}
+
+// ---- State ----
+var mode = "L2";
+var MAX_STEPS = 300;
+
+// Deterministic synthetic blobs for the boundary panel (seeded LCG).
+function makePoints() {
+  var seed = 42;
+  function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
+  function gauss() { return (rnd() + rnd() + rnd() - 1.5) * 0.9; }
+  var pts = [];
+  var i;
+  for (i = 0; i < 70; i++) pts.push({ x: -1.1 + gauss() * 0.7, y: 0.9 + gauss() * 0.7, c: 0 });
+  for (i = 0; i < 70; i++) pts.push({ x: 1.1 + gauss() * 0.7, y: -0.9 + gauss() * 0.7, c: 1 });
+  // noisy points inside the other class — what an overfit boundary chases
+  pts.push({ x: 0.9, y: 0.7, c: 0 }, { x: -0.2, y: -1.3, c: 0 }, { x: 0.4, y: 1.2, c: 0 });
+  pts.push({ x: -0.9, y: -0.6, c: 1 }, { x: 0.3, y: 1.4, c: 1 }, { x: -0.5, y: -1.2, c: 1 });
+  return pts;
+}
+var POINTS = makePoints();
+
+// Boundary curve: base smooth curve + wiggle whose amplitude falls with lambda.
+function boundaryY(x, lambda) {
+  var base = -0.8 * x + 0.1 * Math.sin(1.2 * x);
+  var wig = wiggliness(lambda) * (0.55 * Math.sin(4.2 * x + 1.0) + 0.3 * Math.sin(7.0 * x));
+  return base + wig;
+}
+
+var decayCanvas = document.getElementById("decayPlot");
+var dctx = decayCanvas.getContext("2d");
+var bCanvas = document.getElementById("boundaryPlot");
+var bctx = bCanvas.getContext("2d");
+var lambdaSlider = document.getElementById("lambdaSlider");
+var alphaSlider = document.getElementById("alphaSlider");
+var w0Slider = document.getElementById("w0Slider");
+var stepsSlider = document.getElementById("stepsSlider");
+var mInput = document.getElementById("mInput");
+
+function fmt(v, d) { return Number(v).toFixed(d); }
+
+function drawDecay(lambda, alpha, w0, steps) {
+  var W = decayCanvas.width, H = decayCanvas.height;
+  var padL = 55, padR = 15, padT = 18, padB = 38;
+  var plotW = W - padL - padR, plotH = H - padT - padB;
+  var yMin = -3, yMax = 3;
+  function X(t) { return padL + (t / MAX_STEPS) * plotW; }
+  function Y(v) { return padT + (1 - (v - yMin) / (yMax - yMin)) * plotH; }
+  dctx.clearRect(0, 0, W, H);
+  dctx.strokeStyle = "#1e293b"; dctx.fillStyle = "#94a3b8"; dctx.font = "11px system-ui";
+  var gy, t;
+  for (gy = -3; gy <= 3; gy++) {
+    dctx.beginPath(); dctx.moveTo(padL, Y(gy)); dctx.lineTo(W - padR, Y(gy)); dctx.stroke();
+    dctx.fillText(String(gy), 28, Y(gy) + 4);
+  }
+  for (t = 0; t <= MAX_STEPS; t += 50) dctx.fillText(String(t), X(t) - 8, H - 20);
+  dctx.fillText("Update step", W / 2 - 30, H - 5);
+  dctx.save(); dctx.translate(12, H / 2); dctx.rotate(-Math.PI / 2);
+  dctx.fillText("Weight w", -26, 0); dctx.restore();
+  // zero line
+  dctx.strokeStyle = "#475569"; dctx.lineWidth = 1.5;
+  dctx.beginPath(); dctx.moveTo(padL, Y(0)); dctx.lineTo(W - padR, Y(0)); dctx.stroke();
+  dctx.lineWidth = 1;
+  // both curves: selected mode bold, other mode faint
+  function curve(fn, color, width, alphaC) {
+    dctx.strokeStyle = color; dctx.lineWidth = width; dctx.globalAlpha = alphaC;
+    dctx.beginPath();
+    for (var s = 0; s <= steps; s++) {
+      var v = fn(w0, alpha, lambda, s);
+      if (s === 0) dctx.moveTo(X(s), Y(v)); else dctx.lineTo(X(s), Y(v));
+    }
+    dctx.stroke(); dctx.globalAlpha = 1; dctx.lineWidth = 1;
+  }
+  if (mode === "L2") { curve(decayL1, "#fbbf24", 2, 0.35); curve(decayL2, "#38bdf8", 3.5, 1); }
+  else { curve(decayL2, "#38bdf8", 2, 0.35); curve(decayL1, "#fbbf24", 3.5, 1); }
+  // end dots + labels
+  var vL2 = decayL2(w0, alpha, lambda, steps), vL1 = decayL1(w0, alpha, lambda, steps);
+  dctx.fillStyle = "#38bdf8";
+  dctx.beginPath(); dctx.arc(X(steps), Y(vL2), 5, 0, 2 * Math.PI); dctx.fill();
+  dctx.fillStyle = "#fbbf24";
+  dctx.beginPath(); dctx.arc(X(steps), Y(vL1), 5, 0, 2 * Math.PI); dctx.fill();
+  dctx.font = "12px system-ui";
+  dctx.fillStyle = "#38bdf8"; dctx.fillText("L2: " + fmt(vL2, 4), padL + 10, padT + 16);
+  dctx.fillStyle = "#fbbf24"; dctx.fillText("L1: " + fmt(vL1, 4), padL + 10, padT + 34);
+  dctx.fillStyle = "#94a3b8";
+  dctx.fillText("Bold = selected mode. Gradient term set to 0 to isolate decay.", padL + 10, padT + 52);
+}
+
+function drawBoundary(lambda) {
+  var W = bCanvas.width, H = bCanvas.height;
+  var pad = 30;
+  function X(x) { return pad + ((x + 2.6) / 5.2) * (W - 2 * pad); }
+  function Y(y) { return pad + (1 - (y + 2.6) / 5.2) * (H - 2 * pad); }
+  bctx.clearRect(0, 0, W, H);
+  // class regions (sampled grid)
+  var gx, gy, cell = 14;
+  for (gx = pad; gx < W - pad; gx += cell) {
+    for (gy = pad; gy < H - pad; gy += cell) {
+      var x = ((gx - pad) / (W - 2 * pad)) * 5.2 - 2.6;
+      var y = (1 - (gy - pad) / (H - 2 * pad)) * 5.2 - 2.6;
+      bctx.fillStyle = (y > boundaryY(x, lambda)) ? "rgba(63,29,46,0.85)" : "rgba(30,58,95,0.85)";
+      bctx.fillRect(gx, gy, cell, cell);
+    }
+  }
+  // boundary curve
+  var wig = wiggliness(lambda);
+  bctx.strokeStyle = lambda <= 0 ? "#f43f5e" : (lambda > 0.05 ? "#fbbf24" : "#4ade80");
+  bctx.lineWidth = 3;
+  bctx.beginPath();
+  for (var px = -2.6; px <= 2.6; px += 0.05) {
+    var by = boundaryY(px, lambda);
+    if (px === -2.6) bctx.moveTo(X(px), Y(by)); else bctx.lineTo(X(px), Y(by));
+  }
+  bctx.stroke(); bctx.lineWidth = 1;
+  // points
+  for (var i = 0; i < POINTS.length; i++) {
+    var p = POINTS[i];
+    bctx.fillStyle = p.c === 0 ? "#38bdf8" : "#fb7185";
+    bctx.beginPath(); bctx.arc(X(p.x), Y(p.y), 4, 0, 2 * Math.PI); bctx.fill();
+  }
+  bctx.fillStyle = "#e2e8f0"; bctx.font = "13px system-ui";
+  bctx.fillText(regime(lambda) + "  (lambda = " + fmt(lambda, 3) + ", wiggliness = " + fmt(wig, 2) + ")", pad + 6, pad - 8);
+}
+
+function update() {
+  var lambda = parseFloat(lambdaSlider.value);
+  var alpha = parseFloat(alphaSlider.value);
+  var w0 = parseFloat(w0Slider.value);
+  var steps = parseInt(stepsSlider.value, 10);
+  var m = Math.max(1, parseFloat(mInput.value) || 100);
+  document.getElementById("lambdaVal").textContent = fmt(lambda, 3);
+  document.getElementById("alphaVal").textContent = fmt(alpha, 2);
+  document.getElementById("w0Val").textContent = fmt(w0, 2);
+  document.getElementById("stepsVal").textContent = String(steps);
+  var factor = 1 - alpha * lambda;
+  document.getElementById("stFactor").textContent = fmt(factor, 4);
+  var finalW = (mode === "L2") ? decayL2(w0, alpha, lambda, steps) : decayL1(w0, alpha, lambda, steps);
+  document.getElementById("stFinal").textContent = fmt(finalW, 4);
+  var zeroTxt;
+  if (mode === "L2") {
+    zeroTxt = (lambda <= 0) ? "No — never moves (lambda = 0)" : "No — drifts toward 0, never reaches it";
+  } else {
+    var sz = stepsToZeroL1(w0, alpha, lambda);
+    zeroTxt = (sz === Infinity) ? "No — lambda = 0" : ("Yes — at step " + sz);
+  }
+  document.getElementById("stZero").textContent = zeroTxt;
+  var pen = (mode === "L2") ? penaltyL2([w0], lambda, m) : penaltyL1([w0], lambda, m);
+  document.getElementById("stPenalty").textContent = pen.toExponential(3);
+  document.getElementById("stRegime").textContent = regime(lambda);
+  document.getElementById("stWiggle").textContent = fmt(wiggliness(lambda), 2);
+  var box = document.getElementById("regimeBox");
+  box.className = "stat" + (lambda <= 0 ? " bad" : (lambda > 0.05 ? " warn" : " good"));
+  drawDecay(lambda, alpha, w0, steps);
+  drawBoundary(lambda);
+}
+
+function setMode(newMode) {
+  mode = newMode;
+  var b2 = document.getElementById("modeL2"), b1 = document.getElementById("modeL1");
+  b2.className = (mode === "L2") ? "active" : "secondary";
+  b1.className = (mode === "L1") ? "active" : "secondary";
+  update();
+}
+document.getElementById("modeL2").addEventListener("click", function () { setMode("L2"); });
+document.getElementById("modeL1").addEventListener("click", function () { setMode("L1"); });
+document.getElementById("presetL2").addEventListener("click", function () {
+  lambdaSlider.value = "0.02"; setMode("L2");
+});
+document.getElementById("presetL1").addEventListener("click", function () {
+  lambdaSlider.value = "0.068"; setMode("L1");
+});
+document.getElementById("presetNone").addEventListener("click", function () {
+  lambdaSlider.value = "0"; update();
+});
+[lambdaSlider, alphaSlider, w0Slider, stepsSlider].forEach(function (el) {
+  el.addEventListener("input", update);
+});
+mInput.addEventListener("input", update);
+update();
+</script>
+</body>
+</html>

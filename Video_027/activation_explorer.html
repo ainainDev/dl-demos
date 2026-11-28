@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 27 — Activation Functions Explorer</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --line:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:14px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:flex-end; }
+  .ctl label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  .ctl output { color:var(--accent); font-weight:700; }
+  input[type=range] { width:220px; accent-color:var(--accent); }
+  canvas { width:100%; display:block; border-radius:8px; background:#0b1220; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:left; }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  td.num { font-variant-numeric:tabular-nums; font-weight:700; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  .badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; }
+  .badge.bad { background:rgba(244,63,94,.15); color:var(--bad); border:1px solid var(--bad); }
+  .badge.good { background:rgba(74,222,128,.12); color:var(--good); border:1px solid var(--good); }
+  .badge.warn { background:rgba(251,191,36,.12); color:var(--warn); border:1px solid var(--warn); }
+  .note { font-size:13px; color:var(--muted); line-height:1.6; }
+  .note b { color:var(--text); }
+  .presets { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .presets button { background:#1e293b; color:var(--text); border:1px dashed var(--line);
+    border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  .presets button:hover { border-color:var(--accent); color:var(--accent); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
+  .stat { background:#111c33; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:19px; font-weight:700; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Activation Functions Explorer — Sigmoid, Tanh, ReLU</h1>
+  <p class="sub">Day 27 · CampusX 100 Days of Deep Learning · Drag the input <i>x</i> (the weighted sum entering a neuron) and watch each activation's output and derivative.</p>
+
+  <div class="card">
+    <div class="controls">
+      <div class="ctl"><label>Input x (weighted sum z) <output id="xOut">0.0</output></label>
+        <input type="range" id="xSlider" min="-8" max="8" step="0.1" value="0">
+      </div>
+      <div class="ctl"><label>Hidden layers (for the vanishing-gradient demo) <output id="layersOut">4</output></label>
+        <input type="range" id="layers" min="1" max="10" step="1" value="4">
+      </div>
+    </div>
+    <div class="presets">
+      <span style="color:var(--muted);font-size:13px;align-self:center;">Try:</span>
+      <button data-x="0">x = 0 — sigmoid gives 0.5, max derivative</button>
+      <button data-x="5">x = 5 — sigmoid saturated</button>
+      <button data-x="-5">x = −5 — sigmoid saturated</button>
+      <button data-x="-2">x = −2 — ReLU outputs 0</button>
+      <button data-x="3">x = 3 — ReLU passes it through</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <canvas id="fnCanvas" width="920" height="340"></canvas>
+    <div style="margin-top:12px"><canvas id="derivCanvas" width="920" height="240"></canvas></div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead><tr><th>Activation</th><th>Formula</th><th>f(x)</th><th>f′(x) — derivative</th><th>Verdict at this x</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span class="dot" style="background:#38bdf8"></span><b>Sigmoid</b></td>
+          <td>1 / (1 + e<sup>−x</sup>)</td>
+          <td class="num" id="sigVal">—</td>
+          <td class="num" id="sigDeriv">—</td>
+          <td id="sigVerdict">—</td>
+        </tr>
+        <tr>
+          <td><span class="dot" style="background:#fbbf24"></span><b>Tanh</b></td>
+          <td>(e<sup>x</sup> − e<sup>−x</sup>) / (e<sup>x</sup> + e<sup>−x</sup>)</td>
+          <td class="num" id="tanhVal">—</td>
+          <td class="num" id="tanhDeriv">—</td>
+          <td id="tanhVerdict">—</td>
+        </tr>
+        <tr>
+          <td><span class="dot" style="background:#4ade80"></span><b>ReLU</b></td>
+          <td>max(0, x)</td>
+          <td class="num" id="reluVal">—</td>
+          <td class="num" id="reluDeriv">—</td>
+          <td id="reluVerdict">—</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 6px;font-size:16px">The vanishing gradient, layer by layer</h3>
+    <p class="note" style="margin:0 0 12px">During backpropagation the gradient reaching an early layer is the product of the
+      derivatives along the way. If every layer's derivative is the value at the current <i>x</i>, after <b id="layersEcho">4</b> layers the
+      gradient has been multiplied by:</p>
+    <div class="stats">
+      <div class="stat"><div class="k">Sigmoid — gradient multiplier</div><div class="v" id="vanSig">—</div></div>
+      <div class="stat"><div class="k">Tanh — gradient multiplier</div><div class="v" id="vanTanh">—</div></div>
+      <div class="stat"><div class="k">ReLU — gradient multiplier</div><div class="v" id="vanRelu">—</div></div>
+    </div>
+    <p class="note" style="margin:12px 0 0">The update rule is <b>w<sub>new</sub> = w<sub>old</sub> − α · ∂J/∂w</b>. When the multiplier is
+      tiny, ∂J/∂w ≈ 0, so w<sub>new</sub> ≈ w<sub>old</sub> and no learning happens — that is the vanishing gradient problem.
+      Even at its very best (x = 0), sigmoid's derivative is only 0.25, so four layers already shrink the gradient to
+      0.25<sup>4</sup> ≈ 0.004. ReLU's derivative is 1 on the positive side, so the gradient passes through unchanged.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- the three activations and their derivatives (formulas from the video) ----
+function sigmoid(x) { return 1 / (1 + Math.exp(-x)); }
+function sigmoidD(x) { const s = sigmoid(x); return s * (1 - s); }   // max 0.25 at x = 0
+function tanhF(x) { return Math.tanh(x); }
+function tanhD(x) { const t = Math.tanh(x); return 1 - t * t; }      // max 1 at x = 0
+function relu(x) { return Math.max(0, x); }
+function reluD(x) { return x > 0 ? 1 : 0; }                          // 0 for x<0, 1 for x>0
+
+const $ = id => document.getElementById(id);
+const fnC = $("fnCanvas"), fx = fnC.getContext("2d");
+const dvC = $("derivCanvas"), dx2 = dvC.getContext("2d");
+
+const XMIN = -8, XMAX = 8;
+function plot(canvas, ctx, series, yMin, yMax, title, curX) {
+  const W = canvas.width, H = canvas.height;
+  const padL = 44, padR = 14, padT = 30, padB = 28;
+  const px = x => padL + (x - XMIN) / (XMAX - XMIN) * (W - padL - padR);
+  const py = y => H - padB - (y - yMin) / (yMax - yMin) * (H - padT - padB);
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#e2e8f0"; ctx.font = "bold 14px system-ui";
+  ctx.fillText(title, padL, 20);
+  // gridlines + y labels
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1; ctx.font = "11px system-ui"; ctx.fillStyle = "#94a3b8";
+  const steps = 4;
+  for (let i = 0; i <= steps; i++) {
+    const y = yMin + (yMax - yMin) * i / steps;
+    ctx.beginPath(); ctx.moveTo(padL, py(y)); ctx.lineTo(W - padR, py(y)); ctx.stroke();
+    ctx.fillText(y.toFixed(1), 8, py(y) + 4);
+  }
+  for (let gx = XMIN; gx <= XMAX; gx += 2) {
+    ctx.beginPath(); ctx.moveTo(px(gx), padT); ctx.lineTo(px(gx), H - padB); ctx.stroke();
+    ctx.fillText(String(gx), px(gx) - 4, H - 10);
+  }
+  // zero axes
+  ctx.strokeStyle = "#475569";
+  ctx.beginPath(); ctx.moveTo(padL, py(0)); ctx.lineTo(W - padR, py(0)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(px(0), padT); ctx.lineTo(px(0), H - padB); ctx.stroke();
+  // current-x marker line
+  ctx.strokeStyle = "rgba(226,232,240,0.45)"; ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(px(curX), padT); ctx.lineTo(px(curX), H - padB); ctx.stroke();
+  ctx.setLineDash([]);
+  // curves + dots at curX
+  series.forEach(s => {
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2.5; ctx.beginPath();
+    for (let i = 0; i <= 320; i++) {
+      const x = XMIN + (XMAX - XMIN) * i / 320;
+      const y = Math.max(yMin, Math.min(yMax, s.fn(x)));
+      i === 0 ? ctx.moveTo(px(x), py(y)) : ctx.lineTo(px(x), py(y));
+    }
+    ctx.stroke();
+    const cy = Math.max(yMin, Math.min(yMax, s.fn(curX)));
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = s.color; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(px(curX), py(cy), 5.5, 0, 7); ctx.fill(); ctx.stroke();
+  });
+}
+
+function fmt(v) { return Math.abs(v) < 0.0005 && v !== 0 ? v.toExponential(1) : v.toFixed(4); }
+
+function verdict(d, name) {
+  if (name === "relu") {
+    return d === 1 ? '<span class="badge good">gradient flows (×1)</span>'
+                   : '<span class="badge warn">dead for this input (×0)</span>';
+  }
+  if (d < 0.01) return '<span class="badge bad">saturated — gradient ≈ 0</span>';
+  if (d < 0.1) return '<span class="badge warn">weak gradient</span>';
+  return '<span class="badge good">healthy gradient</span>';
+}
+
+function update() {
+  const x = parseFloat($("xSlider").value);
+  const layers = parseInt($("layers").value, 10);
+  $("xOut").textContent = x.toFixed(1);
+  $("layersOut").textContent = layers;
+  $("layersEcho").textContent = layers;
+
+  plot(fnC, fx, [
+    { fn: sigmoid, color: "#38bdf8" },
+    { fn: tanhF, color: "#fbbf24" },
+    { fn: relu, color: "#4ade80" }
+  ], -1.4, 8, "The functions  f(x)   —   blue sigmoid · yellow tanh · green ReLU", x);
+
+  plot(dvC, dx2, [
+    { fn: sigmoidD, color: "#38bdf8" },
+    { fn: tanhD, color: "#fbbf24" },
+    { fn: reluD, color: "#4ade80" }
+  ], -0.1, 1.15, "The derivatives  f′(x)   —   sigmoid peaks at 0.25 · tanh peaks at 1 · ReLU is 0 or 1", x);
+
+  const sv = sigmoid(x), sd = sigmoidD(x);
+  const tv = tanhF(x), td = tanhD(x);
+  const rv = relu(x), rd = reluD(x);
+  $("sigVal").textContent = fmt(sv);  $("sigDeriv").textContent = fmt(sd);
+  $("tanhVal").textContent = fmt(tv); $("tanhDeriv").textContent = fmt(td);
+  $("reluVal").textContent = fmt(rv); $("reluDeriv").textContent = x === 0 ? "undefined at 0" : fmt(rd);
+  $("sigVerdict").innerHTML = verdict(sd, "sigmoid");
+  $("tanhVerdict").innerHTML = verdict(td, "tanh");
+  $("reluVerdict").innerHTML = x === 0 ? '<span class="badge warn">not differentiable at 0</span>' : verdict(rd, "relu");
+
+  $("vanSig").textContent = fmt(Math.pow(sd, layers));
+  $("vanTanh").textContent = fmt(Math.pow(td, layers));
+  $("vanRelu").textContent = fmt(Math.pow(rd, layers));
+}
+
+$("xSlider").addEventListener("input", update);
+$("layers").addEventListener("input", update);
+document.querySelectorAll("[data-x]").forEach(b => b.addEventListener("click", () => {
+  $("xSlider").value = b.dataset.x; update();
+}));
+update();
+</script>
+</body>
+</html>

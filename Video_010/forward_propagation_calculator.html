@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forward Propagation Calculator — Day 10</title>
+<style>
+  body { background:#0f172a; color:#e2e8f0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; margin:0; padding:18px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:16px; margin:0 0 8px; }
+  p.sub { color:#94a3b8; margin:0 0 14px; font-size:14px; line-height:1.55; }
+  .wrap { max-width:880px; margin:0 auto; }
+  .panel { background:#0b1220; border:1px solid #1e293b; border-radius:12px; padding:14px; margin-bottom:14px; }
+  .panel.done { border-color:#38bdf8; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; }
+  .row > div { flex:1; min-width:140px; }
+  label { display:block; font-size:14px; margin:10px 0 4px; }
+  label b { color:#38bdf8; }
+  input[type=range] { width:100%; accent-color:#38bdf8; }
+  input[type=number] { width:100%; padding:8px; border-radius:8px; border:1px solid #1e293b; background:#0f172a; color:#e2e8f0; font-size:15px; box-sizing:border-box; }
+  button { background:#38bdf8; color:#0b1220; border:0; border-radius:8px; padding:9px 16px; font-size:14px; font-weight:700; cursor:pointer; margin-right:8px; margin-top:6px; }
+  button.ghost { background:transparent; color:#38bdf8; border:1px solid #38bdf8; }
+  button:disabled { opacity:0.4; cursor:default; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13.5px; line-height:1.8; word-break:break-word; }
+  .good { color:#4ade80; font-weight:700; } .warn { color:#fbbf24; font-weight:700; }
+  .mut { color:#94a3b8; }
+  .hidden { display:none; }
+  table.w { border-collapse:collapse; margin:8px 0 2px; font-size:13.5px; }
+  table.w td, table.w th { border:1px solid #1e293b; padding:5px 9px; text-align:right; font-family:ui-monospace,Menlo,Consolas,monospace; }
+  table.w th { color:#38bdf8; font-weight:700; text-align:center; }
+  .bar-outer { background:#0f172a; border:1px solid #1e293b; border-radius:8px; height:26px; overflow:hidden; margin:10px 0 4px; }
+  .bar-inner { height:100%; background:#38bdf8; width:0%; transition:width .4s; }
+  .big { font-size:22px; font-weight:700; }
+  .step-tag { display:inline-block; background:#38bdf8; color:#0b1220; font-weight:700; font-size:12px; border-radius:6px; padding:2px 8px; margin-bottom:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Forward Propagation Calculator</h1>
+  <p class="sub">The video's network: <span class="mono">4 &rarr; 3 &rarr; 2 &rarr; 1</span>. One student's four values (CGPA, IQ, 10th marks, 12th marks) enter the input layer and flow forward, layer by layer, until a single number comes out — the predicted placement probability. Change the student's values, then step through the network and watch every multiplication, bias and sigmoid happen.</p>
+
+  <div class="panel">
+    <h2>1 &middot; One student's inputs — <span class="mono">a&#8319;</span></h2>
+    <div class="row">
+      <div><label>CGPA: <b id="vCgpa">7.5</b></label><input type="range" id="cgpa" min="0" max="10" step="0.1" value="7.5"></div>
+      <div><label>IQ: <b id="vIq">110</b></label><input type="range" id="iq" min="50" max="150" step="1" value="110"></div>
+      <div><label>10th marks: <b id="vM10">82</b></label><input type="range" id="m10" min="0" max="100" step="1" value="82"></div>
+      <div><label>12th marks: <b id="vM12">78</b></label><input type="range" id="m12" min="0" max="100" step="1" value="78"></div>
+    </div>
+    <p class="mono" id="a0line"></p>
+  </div>
+
+  <div class="panel">
+    <h2>2 &middot; The weights and biases — random to start, as the video says</h2>
+    <p class="sub">Before training, the weights and biases are random values, so the first predictions are essentially guesses. Training (backpropagation) is what finds good values for them. Press the button for a fresh random set.</p>
+    <button id="newW">New random weights</button>
+    <button id="resetW" class="ghost">Reset to the starting weights</button>
+    <div class="row">
+      <div><p class="mono" id="w1table"></p></div>
+      <div><p class="mono" id="w2table"></p></div>
+      <div><p class="mono" id="w3table"></p></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>3 &middot; Step through the network</h2>
+    <button id="step1">Step 1 — Layer 1</button>
+    <button id="step2" disabled>Step 2 — Layer 2</button>
+    <button id="step3" disabled>Step 3 — Output</button>
+    <button id="runAll" class="ghost">Run all steps</button>
+    <button id="resetSteps" class="ghost">Reset steps</button>
+  </div>
+
+  <div class="panel hidden" id="p1">
+    <span class="step-tag">STEP 1 &mdash; LAYER 1</span>
+    <p class="mono" id="s1math"></p>
+    <p class="mono" id="s1out"></p>
+  </div>
+
+  <div class="panel hidden" id="p2">
+    <span class="step-tag">STEP 2 &mdash; LAYER 2</span>
+    <p class="mono" id="s2math"></p>
+    <p class="mono" id="s2out"></p>
+  </div>
+
+  <div class="panel hidden" id="p3">
+    <span class="step-tag">STEP 3 &mdash; OUTPUT LAYER</span>
+    <p class="mono" id="s3math"></p>
+    <p class="mono" id="s3out"></p>
+    <div class="bar-outer"><div class="bar-inner" id="probBar"></div></div>
+    <p><span class="big" id="probNum"></span> <span class="mut">&mdash; predicted placement probability</span></p>
+    <p class="sub" id="probNote"></p>
+  </div>
+
+  <p class="sub">The same step, every layer: <span class="mono">a&#8311; = &sigma;(W&#8311;&#8347; a&#8311;&#8315;&#185; + b&#8311;)</span> — previous activation in, weight matrix (transposed) times it, bias added, sigmoid applied. Adding more layers only makes the chained expression longer, not different in kind.</p>
+</div>
+<script>
+// Seeded RNG so the starting weights are stable on every load
+function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const SEED = 20261119;
+let W1, b1, W2, b2, W3, b3; // W[l][i][j]: from node i of layer l-1 to node j of layer l
+
+function randWeights(seed){
+  const r = mulberry32(seed);
+  const u = (lo, hi) => lo + (hi - lo) * r();
+  W1 = []; for (let i = 0; i < 4; i++){ W1.push([u(-0.03, 0.03), u(-0.03, 0.03), u(-0.03, 0.03)]); }
+  b1 = [u(-0.5, 0.5), u(-0.5, 0.5), u(-0.5, 0.5)];
+  W2 = []; for (let i = 0; i < 3; i++){ W2.push([u(-1.2, 1.2), u(-1.2, 1.2)]); }
+  b2 = [u(-0.5, 0.5), u(-0.5, 0.5)];
+  W3 = [[u(-1.5, 1.5)], [u(-1.5, 1.5)]];
+  b3 = [u(-0.5, 0.5)];
+}
+function sigmoid(z){ return 1 / (1 + Math.exp(-z)); }
+const f = x => (Math.round(x * 1000) / 1000).toFixed(3);
+const g = x => (Math.round(x * 100) / 100).toFixed(2);
+
+function inputs(){
+  return [+document.getElementById('cgpa').value, +document.getElementById('iq').value,
+          +document.getElementById('m10').value, +document.getElementById('m12').value];
+}
+function forward(a0){
+  const z1 = [], a1 = [];
+  for (let j = 0; j < 3; j++){ let s = b1[j]; for (let i = 0; i < 4; i++) s += W1[i][j] * a0[i]; z1.push(s); a1.push(sigmoid(s)); }
+  const z2 = [], a2 = [];
+  for (let j = 0; j < 2; j++){ let s = b2[j]; for (let i = 0; i < 3; i++) s += W2[i][j] * a1[i]; z2.push(s); a2.push(sigmoid(s)); }
+  let z3 = b3[0]; for (let i = 0; i < 2; i++) z3 += W3[i][0] * a2[i];
+  const a3 = sigmoid(z3);
+  return { z1, a1, z2, a2, z3, a3 };
+}
+function matHTML(name, W, rows, cols){
+  let h = name + ' (' + rows + ' &times; ' + cols + '):<br><table class="w"><tr><th></th>';
+  for (let j = 0; j < cols; j++) h += '<th>node ' + (j + 1) + '</th>';
+  h += '</tr>';
+  for (let i = 0; i < rows; i++){ h += '<tr><th>from ' + (i + 1) + '</th>'; for (let j = 0; j < cols; j++) h += '<td>' + f(W[i][j]) + '</td>'; h += '</tr>'; }
+  return h + '</table>';
+}
+function render(){
+  const a0 = inputs();
+  document.getElementById('vCgpa').textContent = a0[0];
+  document.getElementById('vIq').textContent = a0[1];
+  document.getElementById('vM10').textContent = a0[2];
+  document.getElementById('vM12').textContent = a0[3];
+  document.getElementById('a0line').innerHTML = 'a&#8319; (4 &times; 1) = [ ' + a0.map(g).join(', ') + ' ] &nbsp; <span class="mut">(CGPA, IQ, 10th, 12th)</span>';
+  document.getElementById('w1table').innerHTML = matHTML('W&#185;', W1, 4, 3) + 'b&#185; (3 &times; 1) = [ ' + b1.map(f).join(', ') + ' ]';
+  document.getElementById('w2table').innerHTML = matHTML('W&#178;', W2, 3, 2) + 'b&#178; (2 &times; 1) = [ ' + b2.map(f).join(', ') + ' ]';
+  document.getElementById('w3table').innerHTML = matHTML('W&#179;', W3, 2, 1) + 'b&#179; (1 &times; 1) = [ ' + f(b3[0]) + ' ]';
+  // recompute the visible steps with the current inputs/weights
+  const { z1, a1, z2, a2, z3, a3 } = forward(a0);
+  const names0 = ['CGPA', 'IQ', '10th', '12th'];
+  let s1 = 'a&#185; = &sigma;(W&#185;&#8347; a&#8319; + b&#185;), &nbsp; (3 &times; 4)&middot;(4 &times; 1) + (3 &times; 1) &rarr; (3 &times; 1)<br><br>';
+  for (let j = 0; j < 3; j++){
+    s1 += 'z&#185;<sub>' + (j + 1) + '</sub> = ' + W1.map((row, i) => '(' + f(row[j]) + ' &times; ' + g(a0[i]) + ')').join(' + ') + ' + ' + f(b1[j]) + ' = ' + f(z1[j]) + '<br>';
+    s1 += 'a&#185;<sub>' + (j + 1) + '</sub> = &sigma;(' + f(z1[j]) + ') = ' + f(a1[j]) + '<br><br>';
+  }
+  document.getElementById('s1math').innerHTML = s1;
+  document.getElementById('s1out').innerHTML = '<span class="good">a&#185; (3 &times; 1) = [ ' + a1.map(f).join(', ') + ' ]</span> &nbsp; <span class="mut">— these three outputs become the input of layer 2</span>';
+  let s2 = 'a&#178; = &sigma;(W&#178;&#8347; a&#185; + b&#178;), &nbsp; (2 &times; 3)&middot;(3 &times; 1) + (2 &times; 1) &rarr; (2 &times; 1)<br><br>';
+  for (let j = 0; j < 2; j++){
+    s2 += 'z&#178;<sub>' + (j + 1) + '</sub> = ' + W2.map((row, i) => '(' + f(row[j]) + ' &times; ' + f(a1[i]) + ')').join(' + ') + ' + ' + f(b2[j]) + ' = ' + f(z2[j]) + '<br>';
+    s2 += 'a&#178;<sub>' + (j + 1) + '</sub> = &sigma;(' + f(z2[j]) + ') = ' + f(a2[j]) + '<br><br>';
+  }
+  document.getElementById('s2math').innerHTML = s2;
+  document.getElementById('s2out').innerHTML = '<span class="good">a&#178; (2 &times; 1) = [ ' + a2.map(f).join(', ') + ' ]</span> &nbsp; <span class="mut">— these two outputs feed the final layer</span>';
+  let s3 = 'a&#179; = &sigma;(W&#179;&#8347; a&#178; + b&#179;), &nbsp; (1 &times; 2)&middot;(2 &times; 1) + (1 &times; 1) &rarr; (1 &times; 1)<br><br>';
+  s3 += 'z&#179;<sub>1</sub> = ' + W3.map((row, i) => '(' + f(row[0]) + ' &times; ' + f(a2[i]) + ')').join(' + ') + ' + ' + f(b3[0]) + ' = ' + f(z3) + '<br>';
+  s3 += 'a&#179;<sub>1</sub> = &sigma;(' + f(z3) + ') = ' + f(a3);
+  document.getElementById('s3math').innerHTML = s3;
+  document.getElementById('s3out').innerHTML = '<span class="good">a&#179; (1 &times; 1) = ' + f(a3) + '</span> &nbsp; <span class="mut">— the whole row collapses into one number</span>';
+  document.getElementById('probBar').style.width = (a3 * 100).toFixed(1) + '%';
+  document.getElementById('probNum').textContent = (a3 * 100).toFixed(1) + '%';
+  document.getElementById('probNote').textContent = a3 >= 0.5
+    ? 'Above one half, so the network leans towards "placed" — but remember, these weights are random and untrained, so treat this as a guess, not a verdict.'
+    : 'Below one half, so the network leans towards "not placed" — but remember, these weights are random and untrained, so treat this as a guess, not a verdict.';
+}
+function resetSteps(){
+  ['p1', 'p2', 'p3'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  document.getElementById('step2').disabled = true;
+  document.getElementById('step3').disabled = true;
+  document.getElementById('step1').disabled = false;
+}
+['cgpa', 'iq', 'm10', 'm12'].forEach(id => document.getElementById(id).addEventListener('input', () => { render(); }));
+document.getElementById('step1').addEventListener('click', () => {
+  document.getElementById('p1').classList.remove('hidden');
+  document.getElementById('p1').classList.add('done');
+  document.getElementById('step2').disabled = false; document.getElementById('step1').disabled = true;
+});
+document.getElementById('step2').addEventListener('click', () => {
+  document.getElementById('p2').classList.remove('hidden');
+  document.getElementById('p2').classList.add('done');
+  document.getElementById('step3').disabled = false; document.getElementById('step2').disabled = true;
+});
+document.getElementById('step3').addEventListener('click', () => {
+  document.getElementById('p3').classList.remove('hidden');
+  document.getElementById('p3').classList.add('done');
+  document.getElementById('step3').disabled = true;
+});
+document.getElementById('runAll').addEventListener('click', () => {
+  ['p1', 'p2', 'p3'].forEach(id => { document.getElementById(id).classList.remove('hidden'); document.getElementById(id).classList.add('done'); });
+  document.getElementById('step1').disabled = true; document.getElementById('step2').disabled = true; document.getElementById('step3').disabled = true;
+});
+document.getElementById('resetSteps').addEventListener('click', resetSteps);
+document.getElementById('newW').addEventListener('click', () => { randWeights(Math.floor(Math.random() * 1e9)); render(); });
+document.getElementById('resetW').addEventListener('click', () => { randWeights(SEED); render(); });
+
+randWeights(SEED);
+render();
+</script>
+</body>
+</html>

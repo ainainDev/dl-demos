@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Early Stopping Simulator — Day 22</title>
+<style>
+  body { background:#0f172a; color:#e2e8f0; font-family:system-ui, sans-serif; margin:0; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:#94a3b8; margin:0 0 12px; font-size:14px; }
+  canvas { background:#0b1220; border:1px solid #334155; border-radius:8px; width:100%; max-width:860px; display:block; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin:14px 0; max-width:860px; }
+  .controls label { font-size:13px; color:#cbd5e1; display:flex; flex-direction:column; gap:4px; }
+  button { background:#38bdf8; color:#082f49; border:none; border-radius:6px; padding:8px 16px; font-weight:600; cursor:pointer; }
+  button.secondary { background:#1e293b; color:#e2e8f0; border:1px solid #475569; }
+  input[type=range] { width:170px; }
+  .stats { display:flex; flex-wrap:wrap; gap:10px; max-width:860px; }
+  .stat { background:#0b1220; border:1px solid #334155; border-radius:8px; padding:8px 12px; font-size:13px; min-width:130px; }
+  .stat b { display:block; font-size:17px; color:#38bdf8; }
+  .stat.good b { color:#4ade80; } .stat.bad b { color:#f43f5e; } .stat.warn b { color:#fbbf24; }
+  .note { color:#94a3b8; font-size:13px; max-width:860px; margin-top:12px; line-height:1.5; }
+  code { color:#fbbf24; }
+</style>
+</head>
+<body>
+<h1>Early Stopping Simulator — Day 22</h1>
+<p class="sub">Synthetic curves shaped like the video's demo: validation loss bottoms out at about epoch 300, then rises (overfitting) while training loss keeps falling. Press Play and watch the callback decide when to stop.</p>
+
+<canvas id="plot" width="860" height="420"></canvas>
+
+<div class="controls">
+  <button id="playBtn">▶ Play</button>
+  <button id="resetBtn" class="secondary">Reset</button>
+  <label>Epoch <span id="epochVal">0</span>
+    <input type="range" id="epochSlider" min="0" max="600" value="0" step="1">
+  </label>
+  <label>patience <span id="patienceVal">5</span>
+    <input type="range" id="patienceSlider" min="1" max="50" value="5" step="1">
+  </label>
+  <label>min_delta <span id="minDeltaVal">0.001</span>
+    <input type="range" id="minDeltaSlider" min="0" max="0.01" value="0.001" step="0.0005">
+  </label>
+  <label style="flex-direction:row; align-items:center; gap:6px;">
+    <input type="checkbox" id="restoreChk" checked> restore_best_weights
+  </label>
+</div>
+
+<div class="stats">
+  <div class="stat">Current epoch<b id="stEpoch">0</b></div>
+  <div class="stat warn">Val loss now<b id="stVal">—</b></div>
+  <div class="stat good">Best epoch<b id="stBest">—</b></div>
+  <div class="stat good">Best val loss<b id="stBestVal">—</b></div>
+  <div class="stat">Wait (no improvement)<b id="stWait">0</b></div>
+  <div class="stat bad">Stop epoch<b id="stStop">—</b></div>
+  <div class="stat good">Final weights from epoch<b id="stFinal">—</b></div>
+</div>
+
+<p class="note">How to read it: the callback checks the validation loss after every epoch. An epoch only counts as an improvement if the loss drops by more than <code>min_delta</code>. After <code>patience</code> consecutive epochs with no improvement, training stops. With <code>restore_best_weights</code> on, the final model uses the best epoch's weights — not the stopping epoch's. In the video's demo (3500 epochs planned), early stopping halted training at epoch 327 with the same quality as the full run. Try patience = 1 (stops at the first bad epoch) vs patience = 30 (waits much longer into the overfitting zone).</p>
+
+<script>
+"use strict";
+var MAX_EPOCH = 600;
+
+// Deterministic pseudo-noise in [-0.5, 0.5]
+function noise(e) {
+  var x = Math.sin(e * 12.9898) * 43758.5453;
+  return (x - Math.floor(x)) - 0.5;
+}
+// Training loss: keeps falling the whole run
+function trainLoss(e) {
+  return 0.85 * Math.exp(-e / 160) + 0.03 + noise(e) * 0.004;
+}
+// Validation loss: falls to a minimum at ~epoch 300, then rises (overfitting)
+function valLoss(e) {
+  var rise = 0.50 * (1 - Math.exp(-Math.max(0, e - 300) / 500));
+  return 0.85 * Math.exp(-e / 180) + 0.09 + rise + noise(e + 777) * 0.006;
+}
+
+// Run the EarlyStopping logic up to epoch `upto`.
+// Returns {bestEpoch, bestVal, wait, stopEpoch} (stopEpoch = -1 if not stopped yet).
+function simulate(upto, patience, minDelta) {
+  var bestVal = Infinity, bestEpoch = -1, wait = 0, stopEpoch = -1;
+  for (var e = 0; e <= upto; e++) {
+    var v = valLoss(e);
+    if (v < bestVal - minDelta) { bestVal = v; bestEpoch = e; wait = 0; }
+    else { wait++; }
+    if (wait >= patience) { stopEpoch = e; break; }
+  }
+  return { bestEpoch: bestEpoch, bestVal: bestVal, wait: wait, stopEpoch: stopEpoch };
+}
+
+var canvas = document.getElementById("plot");
+var ctx = canvas.getContext("2d");
+var epochSlider = document.getElementById("epochSlider");
+var patienceSlider = document.getElementById("patienceSlider");
+var minDeltaSlider = document.getElementById("minDeltaSlider");
+var restoreChk = document.getElementById("restoreChk");
+var playing = false, timer = null;
+
+function draw(currentEpoch) {
+  var W = canvas.width, H = canvas.height;
+  var padL = 55, padR = 15, padT = 18, padB = 38;
+  var plotW = W - padL - padR, plotH = H - padT - padB;
+  var yMax = 1.0;
+  function X(e) { return padL + (e / MAX_EPOCH) * plotW; }
+  function Y(v) { return padT + (1 - v / yMax) * plotH; }
+
+  ctx.clearRect(0, 0, W, H);
+  // grid + axes labels
+  ctx.strokeStyle = "#1e293b"; ctx.fillStyle = "#94a3b8"; ctx.font = "11px system-ui";
+  for (var gy = 0; gy <= 10; gy++) {
+    var v = gy / 10, y = Y(v);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    ctx.fillText(v.toFixed(1), 22, y + 4);
+  }
+  for (var ge = 0; ge <= MAX_EPOCH; ge += 100) {
+    ctx.fillText(String(ge), X(ge) - 8, H - 20);
+  }
+  ctx.fillText("Epoch", W / 2 - 16, H - 5);
+  ctx.save(); ctx.translate(12, H / 2); ctx.rotate(-Math.PI / 2);
+  ctx.fillText("Loss", -12, 0); ctx.restore();
+
+  var patience = parseInt(patienceSlider.value, 10);
+  var minDelta = parseFloat(minDeltaSlider.value);
+  var sim = simulate(currentEpoch, patience, minDelta);
+  var drawTo = (sim.stopEpoch >= 0) ? sim.stopEpoch : currentEpoch;
+
+  // curves
+  function curve(fn, color) {
+    ctx.strokeStyle = color; ctx.lineWidth = 2.2; ctx.beginPath();
+    for (var e = 0; e <= drawTo; e++) {
+      var x = X(e), y = Y(Math.max(0, fn(e)));
+      if (e === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  curve(trainLoss, "#38bdf8");
+  curve(valLoss, "#fbbf24");
+
+  // best-epoch marker
+  if (sim.bestEpoch >= 0) {
+    ctx.fillStyle = "#4ade80";
+    ctx.beginPath(); ctx.arc(X(sim.bestEpoch), Y(sim.bestVal), 6, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = "#4ade80"; ctx.font = "12px system-ui";
+    ctx.fillText("best: " + sim.bestEpoch, X(sim.bestEpoch) + 10, Y(sim.bestVal) - 8);
+  }
+  // stop marker
+  if (sim.stopEpoch >= 0) {
+    ctx.strokeStyle = "#f43f5e"; ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(X(sim.stopEpoch), padT); ctx.lineTo(X(sim.stopEpoch), H - padB); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#f43f5e"; ctx.font = "12px system-ui";
+    ctx.fillText("STOP: " + sim.stopEpoch, X(sim.stopEpoch) + 8, padT + 14);
+  }
+  // legend
+  ctx.font = "12px system-ui";
+  ctx.fillStyle = "#38bdf8"; ctx.fillText("— training loss", padL + 8, padT + 14);
+  ctx.fillStyle = "#fbbf24"; ctx.fillText("— validation loss", padL + 8, padT + 32);
+
+  // stats
+  document.getElementById("stEpoch").textContent = String(currentEpoch);
+  document.getElementById("stVal").textContent = valLoss(currentEpoch).toFixed(4);
+  document.getElementById("stBest").textContent = sim.bestEpoch >= 0 ? String(sim.bestEpoch) : "—";
+  document.getElementById("stBestVal").textContent = sim.bestEpoch >= 0 ? sim.bestVal.toFixed(4) : "—";
+  document.getElementById("stWait").textContent = String(sim.wait) + " / " + patience;
+  document.getElementById("stStop").textContent = sim.stopEpoch >= 0 ? String(sim.stopEpoch) : "—";
+  var finalEpoch = "—";
+  if (sim.stopEpoch >= 0) finalEpoch = String(restoreChk.checked ? sim.bestEpoch : sim.stopEpoch);
+  else if (sim.bestEpoch >= 0) finalEpoch = String(restoreChk.checked ? sim.bestEpoch : currentEpoch) + " (so far)";
+  document.getElementById("stFinal").textContent = finalEpoch;
+  document.getElementById("epochVal").textContent = String(currentEpoch);
+
+  if (sim.stopEpoch >= 0 && playing) pause();
+}
+
+function pause() {
+  playing = false;
+  if (timer) { clearInterval(timer); timer = null; }
+  document.getElementById("playBtn").textContent = "▶ Play";
+}
+function play() {
+  if (parseInt(epochSlider.value, 10) >= MAX_EPOCH) epochSlider.value = "0";
+  playing = true;
+  document.getElementById("playBtn").textContent = "⏸ Pause";
+  timer = setInterval(function () {
+    var e = parseInt(epochSlider.value, 10) + 2;
+    if (e > MAX_EPOCH) { e = MAX_EPOCH; pause(); }
+    epochSlider.value = String(e);
+    draw(e);
+  }, 30);
+}
+
+document.getElementById("playBtn").addEventListener("click", function () {
+  if (playing) pause(); else play();
+});
+document.getElementById("resetBtn").addEventListener("click", function () {
+  pause(); epochSlider.value = "0"; draw(0);
+});
+epochSlider.addEventListener("input", function () { draw(parseInt(epochSlider.value, 10)); });
+patienceSlider.addEventListener("input", function () {
+  document.getElementById("patienceVal").textContent = patienceSlider.value;
+  draw(parseInt(epochSlider.value, 10));
+});
+minDeltaSlider.addEventListener("input", function () {
+  document.getElementById("minDeltaVal").textContent = parseFloat(minDeltaSlider.value).toFixed(4);
+  draw(parseInt(epochSlider.value, 10));
+});
+restoreChk.addEventListener("change", function () { draw(parseInt(epochSlider.value, 10)); });
+
+draw(0);
+</script>
+</body>
+</html>

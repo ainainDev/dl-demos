@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self vs Luong Attention Explorer — Day 76</title>
+<style>
+  body{background:#0f172a;color:#e2e8f0;font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;padding:20px}
+  h1{font-size:20px;margin:0 0 6px} p{line-height:1.5} .sub{color:#94a3b8;font-size:14px}
+  .card{background:#0b1220;border:1px solid #1e293b;border-radius:10px;padding:16px;margin:14px 0}
+  button{background:#0b1220;color:#e2e8f0;border:1px solid #38bdf8;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.on{background:#38bdf8;color:#0f172a;font-weight:700}
+  select{background:#0b1220;color:#e2e8f0;border:1px solid #38bdf8;border-radius:8px;padding:6px}
+  table{border-collapse:collapse;width:100%;margin-top:10px} th,td{border:1px solid #1e293b;padding:7px;text-align:left;font-size:14px}
+  th{background:#0f172a;color:#38bdf8} .bar{height:14px;background:#38bdf8;border-radius:4px;min-width:2px}
+  .good{color:#4ade80} .warn{color:#fbbf24} .bad{color:#f43f5e} code{color:#38bdf8}
+</style>
+</head>
+<body>
+<h1>🤖 Self vs Luong Attention Explorer (Day 76)</h1>
+<p class="sub">Same three steps in both modes — dot product → softmax → weighted sum. Only the <b>sources</b> change.
+All vectors below are <b>illustrative toy numbers</b>, not trained representations.</p>
+
+<div class="card">
+  <b>Mode:</b>
+  <button id="btnLuong" class="on" onclick="setMode('luong')">Luong (two sequences)</button>
+  <button id="btnSelf" onclick="setMode('self')">Self (one sequence)</button>
+  <span id="modeNote" style="margin-left:10px"></span>
+</div>
+
+<div class="card">
+  <label id="pickLabel">Decoder step (query s<sub>i</sub>):</label>
+  <select id="pick" onchange="render()"></select>
+  <div id="formula" style="margin-top:10px"></div>
+  <table><thead><tr><th>Position j</th><th>Key / encoder vector</th><th>Score</th><th>Weight</th><th></th></tr></thead>
+  <tbody id="rows"></tbody></table>
+  <p>Sum of weights: <b id="wsum" class="good"></b> &nbsp;|&nbsp; Output vector: <b id="out"></b></p>
+  <p id="explain"></p>
+</div>
+
+<div class="card">
+  <b>Why “self”?</b>
+  <p>In Luong mode the query comes from the <span class="bad">output (decoder) sequence</span> while keys/values come from the
+  <span class="warn">input (encoder) sequence</span> — <b>inter-sequence</b> (cross-attention).
+  In self mode the query, keys and values all come from the <span class="good">same sequence</span> —
+  <b>intra-sequence</b> attention. The sequence attends to itself.</p>
+</div>
+
+<script>
+// Illustrative toy vectors (2D). Luong: decoder states s, encoder states h (keys=values=h).
+var decStates = [[1.0,0.2],[0.2,1.0],[0.6,0.6]];
+var encStates = [[1.0,0.0],[0.0,1.0],[0.7,0.7],[0.2,0.9]];
+// Self: one sequence; q,k,v per position (toy, hand-set).
+var selfQ = [[1.0,0.1],[0.1,1.0],[0.8,0.4],[0.3,0.8]];
+var selfK = [[1.0,0.0],[0.0,1.0],[0.9,0.2],[0.2,0.9]];
+var selfV = [[1.0,0.0],[0.0,1.0],[0.8,0.3],[0.3,0.8]];
+var mode = "luong";
+
+function dot(a,b){ return a[0]*b[0]+a[1]*b[1]; }
+function softmax(xs){ var m=Math.max.apply(null,xs); var e=xs.map(function(x){return Math.exp(x-m);});
+  var s=e.reduce(function(a,b){return a+b;},0); return e.map(function(v){return v/s;}); }
+function fmt(v){ return "["+v[0].toFixed(2)+", "+v[1].toFixed(2)+"]"; }
+
+function setMode(m){ mode=m;
+  document.getElementById("btnLuong").className = m==="luong" ? "on" : "";
+  document.getElementById("btnSelf").className  = m==="self"  ? "on" : "";
+  var pick=document.getElementById("pick"); pick.innerHTML="";
+  var n = m==="luong" ? decStates.length : selfQ.length;
+  for(var i=0;i<n;i++){ var o=document.createElement("option"); o.value=i;
+    o.textContent = m==="luong" ? ("step "+(i+1)+"  s"+(i+1)+" = "+fmt(decStates[i]))
+                                : ("position "+(i+1)+"  q"+(i+1)+" = "+fmt(selfQ[i]));
+    pick.appendChild(o); }
+  document.getElementById("pickLabel").innerHTML = m==="luong"
+    ? "Decoder step (query s<sub>i</sub>, from OUTPUT sequence):"
+    : "Position (query q<sub>i</sub>, from the SAME sequence):";
+  document.getElementById("modeNote").textContent = m==="luong"
+    ? "Query: decoder · Keys/values: encoder" : "Query, keys, values: one sequence";
+  render();
+}
+
+function render(){
+  var i = parseInt(document.getElementById("pick").value,10);
+  var q, keys, vals, scoreName, wName, outName;
+  if(mode==="luong"){ q=decStates[i]; keys=encStates; vals=encStates;
+    scoreName="e<sub>ij</sub> = s<sub>i</sub><sup>T</sup> h<sub>j</sub>";
+    wName="&alpha;<sub>ij</sub>"; outName="c<sub>i</sub>"; }
+  else { q=selfQ[i]; keys=selfK; vals=selfV;
+    scoreName="s<sub>ij</sub> = q<sub>i</sub> · k<sub>j</sub>";
+    wName="w<sub>ij</sub>"; outName="y<sub>i</sub>"; }
+  var scores = keys.map(function(k){ return dot(q,k); });
+  var w = softmax(scores);
+  var out=[0,0]; for(var j=0;j<w.length;j++){ out[0]+=w[j]*vals[j][0]; out[1]+=w[j]*vals[j][1]; }
+  var sum = w.reduce(function(a,b){return a+b;},0);
+  document.getElementById("formula").innerHTML =
+    "<code>"+scoreName+"</code> &nbsp;→&nbsp; <code>"+wName+" = softmax(score)</code> &nbsp;→&nbsp; <code>"+outName+" = Σ "+wName+" · value<sub>j</sub></code>";
+  var html="";
+  for(var j2=0;j2<w.length;j2++){
+    html += "<tr><td>"+(j2+1)+"</td><td>"+fmt(keys[j2])+"</td><td>"+scores[j2].toFixed(2)+"</td>"
+      + "<td>"+w[j2].toFixed(2)+"</td>"
+      + "<td style='width:32%'><div class='bar' style='width:"+Math.round(w[j2]*100)+"%'></div></td></tr>";
+  }
+  document.getElementById("rows").innerHTML=html;
+  document.getElementById("wsum").textContent=sum.toFixed(2);
+  document.getElementById("out").textContent=outName.replace(/<[^>]+>/g,"")+" = "+fmt(out);
+  document.getElementById("explain").textContent = mode==="luong"
+    ? "Luong: the query is a decoder state, so each output step gets its own context vector c_i — no single fixed bottleneck vector."
+    : "Self: the query, keys and values all come from this one sequence, so position "+(i+1)+" builds y_i out of its own sequence.";
+}
+setMode("luong");
+</script>
+</body>
+</html>

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perceptron Decision-Line Explorer — Day 4</title>
+<style>
+  body { background:#0f172a; color:#e2e8f0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; margin:0; padding:18px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:#94a3b8; margin:0 0 14px; font-size:14px; }
+  .wrap { max-width:860px; margin:0 auto; }
+  .panel { background:#0b1220; border:1px solid #1e293b; border-radius:12px; padding:14px; margin-bottom:14px; }
+  canvas { width:100%; height:380px; display:block; background:#0b1220; border-radius:8px; }
+  label { display:block; font-size:14px; margin:10px 0 4px; }
+  label b { color:#38bdf8; }
+  input[type=range] { width:100%; accent-color:#38bdf8; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; }
+  .row > div { flex:1; min-width:150px; }
+  input[type=number] { width:100%; padding:8px; border-radius:8px; border:1px solid #1e293b; background:#0f172a; color:#e2e8f0; font-size:15px; box-sizing:border-box; }
+  button { background:#38bdf8; color:#0b1220; border:0; border-radius:8px; padding:9px 16px; font-size:14px; font-weight:700; cursor:pointer; }
+  button.ghost { background:transparent; color:#38bdf8; border:1px solid #38bdf8; }
+  .out { font-size:16px; line-height:1.7; }
+  .good { color:#4ade80; font-weight:700; } .bad { color:#f43f5e; font-weight:700; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .legend { font-size:13px; color:#94a3b8; margin-top:8px; }
+  .legend span { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Perceptron Decision-Line Explorer</h1>
+  <p class="sub">A perceptron is nothing but a line: <span class="mono">Ax + By + C = 0</span>. Points above the line are placed, points below are not. Drag the sliders and watch the line move.</p>
+
+  <div class="panel"><canvas id="cv" width="820" height="380"></canvas>
+    <div class="legend"><span style="background:#4ade80"></span>Placed (1) &nbsp; <span style="background:#f43f5e"></span>Not placed (0) &nbsp; <span style="background:#38bdf8;border-radius:0;height:3px;vertical-align:2px"></span>Decision line <span class="mono">w&#8321;x&#8321; + w&#8322;x&#8322; + b = 0</span></div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <div><label>w&#8321; (weight on IQ): <b id="v1">1.0</b></label><input type="range" id="w1" min="-5" max="5" step="0.1" value="1"></div>
+      <div><label>w&#8322; (weight on CGPA): <b id="v2">10.0</b></label><input type="range" id="w2" min="-30" max="30" step="0.5" value="10"></div>
+      <div><label>b (bias): <b id="vb">-150</b></label><input type="range" id="b" min="-250" max="100" step="1" value="-150"></div>
+    </div>
+    <p class="out" id="lineEq"></p>
+    <p class="out" id="acc"></p>
+    <button id="preset" class="ghost">Use the video's example: w&#8321;=1, w&#8322;=2, b=3</button>
+    <button id="reset">Reset to a separating line</button>
+  </div>
+
+  <div class="panel">
+    <h2 style="font-size:16px;margin:0 0 8px">Test a new student</h2>
+    <div class="row">
+      <div><label>IQ (x&#8321;)</label><input type="number" id="iq" value="100" min="0" max="200"></div>
+      <div><label>CGPA (x&#8322;)</label><input type="number" id="cgpa" value="5.1" min="0" max="10" step="0.1"></div>
+    </div>
+    <p class="out" id="testOut"></p>
+  </div>
+
+  <p class="sub">Students shown: the video's examples IQ 78 / CGPA 7.8 (placed) and IQ 69 / CGPA 5.1 (not placed), plus a generated class around them. With the video's weights w&#8321;=1, w&#8322;=2, b=3, the student IQ 100, CGPA 5.1 gives z = 100&times;1 + 5.1&times;2 + 3 = 113.2 &ge; 0, so the step function outputs 1 — placed.</p>
+</div>
+<script>
+// Seeded RNG so the class is stable on every load
+let seed = 42;
+function rnd(){ seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+const students = [];
+// placed: high IQ and high CGPA; not placed: low values (video's pattern)
+students.push({x:78, y:7.8, c:1}, {x:69, y:5.1, c:0});
+for (let i=0;i<34;i++){ students.push({x:76+rnd()*28, y:6+rnd()*3.8, c:1}); }
+for (let i=0;i<34;i++){ students.push({x:52+rnd()*30, y:2.5+rnd()*4.2, c:0}); }
+
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const X0=50, X1=110, Y0=0, Y1=10;
+function px(x){ return 50 + (x-X0)/(X1-X0)*(cv.width-90); }
+function py(y){ return cv.height-40 - (y-Y0)/(Y1-Y0)*(cv.height-70); }
+
+function draw(){
+  const w1=+document.getElementById('w1').value,
+        w2=+document.getElementById('w2').value,
+        b=+document.getElementById('b').value;
+  ctx.clearRect(0,0,cv.width,cv.height);
+  // grid + axes
+  ctx.strokeStyle='#1e293b'; ctx.fillStyle='#94a3b8'; ctx.font='12px system-ui'; ctx.lineWidth=1;
+  for(let x=50;x<=110;x+=10){ ctx.beginPath(); ctx.moveTo(px(x),30); ctx.lineTo(px(x),cv.height-40); ctx.stroke(); ctx.fillText(x, px(x)-8, cv.height-18); }
+  for(let y=0;y<=10;y+=2){ ctx.beginPath(); ctx.moveTo(50,py(y)); ctx.lineTo(cv.width-40,py(y)); ctx.stroke(); ctx.fillText(y, 28, py(y)+4); }
+  ctx.fillStyle='#e2e8f0'; ctx.fillText('IQ (x1)', cv.width/2-20, cv.height-2);
+  ctx.save(); ctx.translate(14, cv.height/2); ctx.rotate(-Math.PI/2); ctx.fillText('CGPA (x2)', -30, 0); ctx.restore();
+  // decision line: w1*x + w2*y + b = 0  =>  y = -(w1*x + b)/w2
+  if (Math.abs(w2) > 0.01){
+    ctx.strokeStyle='#38bdf8'; ctx.lineWidth=3; ctx.beginPath();
+    let started=false;
+    for(let x=X0;x<=X1;x+=1){ const y=-(w1*x+b)/w2; if(y<Y0||y>Y1) continue;
+      if(!started){ ctx.moveTo(px(x),py(y)); started=true; } else ctx.lineTo(px(x),py(y)); }
+    ctx.stroke();
+  }
+  // students
+  for(const s of students){
+    ctx.beginPath(); ctx.arc(px(s.x), py(s.y), 6, 0, 7);
+    ctx.fillStyle = s.c ? '#4ade80' : '#f43f5e'; ctx.fill();
+    ctx.strokeStyle='#0b1220'; ctx.lineWidth=1.5; ctx.stroke();
+  }
+  // test student marker
+  const iq=+document.getElementById('iq').value, cg=+document.getElementById('cgpa').value;
+  if(iq>=X0&&iq<=X1&&cg>=Y0&&cg<=Y1){
+    ctx.beginPath(); ctx.arc(px(iq), py(cg), 9, 0, 7);
+    ctx.strokeStyle='#fbbf24'; ctx.lineWidth=2.5; ctx.stroke();
+  }
+  // readouts
+  document.getElementById('v1').textContent=w1.toFixed(1);
+  document.getElementById('v2').textContent=w2.toFixed(1);
+  document.getElementById('vb').textContent=b.toFixed(0);
+  document.getElementById('lineEq').innerHTML =
+    'Line: <span class="mono">'+w1.toFixed(1)+'x&#8321; + '+w2.toFixed(1)+'x&#8322; + '+b.toFixed(0)+' = 0</span> &nbsp;—&nbsp; '+
+    'region <span class="mono">z &ge; 0</span> is placed, <span class="mono">z &lt; 0</span> is not placed.';
+  let correct=0;
+  for(const s of students){ const z=w1*s.x+w2*s.y+b; if((z>=0?1:0)===s.c) correct++; }
+  document.getElementById('acc').innerHTML =
+    'This line classifies <b>'+correct+' / '+students.length+'</b> students correctly ('+(100*correct/students.length).toFixed(0)+'%).';
+  const z=w1*iq+w2*cg+b, yhat=z>=0?1:0;
+  document.getElementById('testOut').innerHTML =
+    'z = '+w1.toFixed(1)+' &times; '+iq+' + '+w2.toFixed(1)+' &times; '+cg+' + '+b.toFixed(0)+' = <b>'+z.toFixed(1)+'</b> &nbsp;&rarr;&nbsp; step function output '+
+    '<b class="'+(yhat?'good':'bad')+'">'+yhat+' ('+(yhat?'placed':'not placed')+')</b>';
+}
+['w1','w2','b','iq','cgpa'].forEach(id=>document.getElementById(id).addEventListener('input', draw));
+document.getElementById('preset').onclick=()=>{
+  document.getElementById('w1').value=1; document.getElementById('w2').value=2; document.getElementById('b').value=3;
+  document.getElementById('iq').value=100; document.getElementById('cgpa').value=5.1; draw();
+};
+document.getElementById('reset').onclick=()=>{
+  document.getElementById('w1').value=1; document.getElementById('w2').value=10; document.getElementById('b').value=-150; draw();
+};
+draw();
+</script>
+</body>
+</html>

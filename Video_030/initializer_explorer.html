@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 30 — Xavier / Glorot and He Initialization Explorer</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --muted:#94a3b8; --border:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); padding:20px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  h1 { font-size:22px; margin:0 0 6px; }
+  p.sub { color:var(--muted); margin:0 0 18px; line-height:1.5; }
+  .grid { display:grid; grid-template-columns:320px 1fr; gap:16px; }
+  @media (max-width:760px){ .grid{grid-template-columns:1fr;} }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:12px 0 4px; }
+  input[type=range]{ width:100%; }
+  select, button { width:100%; padding:9px 10px; border-radius:8px; border:1px solid var(--border); background:#111c33; color:var(--text); font-size:14px; }
+  button { background:var(--accent); color:#082f49; border:none; font-weight:700; cursor:pointer; margin-top:14px; }
+  button:hover{ filter:brightness(1.08); }
+  .val { font-size:20px; font-weight:700; }
+  .row { display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:8px 0; border-bottom:1px dashed #1e293b; }
+  .row:last-child{ border-bottom:none; }
+  .k { color:var(--muted); font-size:13px; }
+  .formula { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; background:#0a1628; border:1px solid var(--border); border-radius:8px; padding:10px; font-size:13px; line-height:1.6; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid #1e293b; }
+  th { color:var(--muted); font-weight:600; }
+  tr.sel td { background:#0e2a3f; }
+  canvas { width:100%; height:300px; display:block; background:#08111f; border:1px solid var(--border); border-radius:10px; }
+  .note { font-size:13px; color:var(--muted); line-height:1.6; margin-top:12px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:700; }
+  .pill.good{ background:#14532d; color:#bbf7d0; } .pill.warn{ background:#713f12; color:#fde68a; } .pill.bad{ background:#4c0519; color:#fecdd3; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 30 — Xavier / Glorot and He Initialization Explorer</h1>
+  <p class="sub">Weights must be random, but the <b>spread</b> must depend on the architecture. Move the sliders and switch the initializer: the standard deviation (or uniform limit) is computed live from the formulas in the notes, and the histogram shows freshly sampled weights. Rule: <b>tanh / sigmoid &rarr; Xavier</b>, <b>ReLU &rarr; He</b>.</p>
+  <div class="grid">
+    <div class="card">
+      <label for="fanIn">Fan-in (n<sub>in</sub>): <span id="fanInVal">10</span></label>
+      <input id="fanIn" type="range" min="1" max="500" step="1" value="10">
+      <label for="fanOut">Fan-out: <span id="fanOutVal">10</span></label>
+      <input id="fanOut" type="range" min="1" max="500" step="1" value="10">
+      <label for="initSel">Initializer</label>
+      <select id="initSel">
+        <option value="xavier_normal">Xavier normal (glorot_normal) — tanh / sigmoid</option>
+        <option value="xavier_uniform">Xavier uniform (glorot_uniform) — tanh / sigmoid · Keras default</option>
+        <option value="he_normal" selected>He normal (he_normal) — ReLU</option>
+        <option value="he_uniform">He uniform (he_uniform) — ReLU</option>
+        <option value="small">randn × 0.01 (avoid)</option>
+        <option value="plain">Plain randn (avoid)</option>
+      </select>
+      <button id="resampleBtn" type="button">Resample weights</button>
+      <div class="row"><span class="k">Selected scale</span><span class="val" id="scaleVal">—</span></div>
+      <div class="row"><span class="k">Variance</span><span id="varVal">—</span></div>
+      <div class="row"><span class="k">Sample std (5000 weights)</span><span id="sampleStd">—</span></div>
+      <div class="row"><span class="k">Verdict</span><span id="verdict">—</span></div>
+      <p class="note">Demo network from the video: 4 hidden layers × 10 neurons, tanh. First layer n<sub>in</sub>=2, later layers n<sub>in</sub>=10, biases 0. Try fan-in = 2 and fan-in = 10 to see the two scales used there.</p>
+    </div>
+    <div>
+      <div class="card">
+        <div class="formula" id="formulaBox"></div>
+        <table>
+          <thead><tr><th>Initializer</th><th>Use with</th><th>Std / limit</th><th>Keras name</th></tr></thead>
+          <tbody id="allRows"></tbody>
+        </table>
+      </div>
+      <div class="card" style="margin-top:16px;">
+        <canvas id="hist" width="900" height="300"></canvas>
+        <p class="note">Histogram of 5000 sampled weights for the selected initializer. Normal initializers give a bell curve; uniform initializers give a flat box between −limit and +limit. Fixed scales (×0.01, plain randn) ignore fan-in entirely — that is exactly the problem Xavier and He solve.</p>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+function xavierNormalStd(fanIn) { return Math.sqrt(1 / fanIn); }
+function heNormalStd(fanIn) { return Math.sqrt(2 / fanIn); }
+function xavierUniformLimit(fanIn, fanOut) { return Math.sqrt(6 / (fanIn + fanOut)); }
+function heUniformLimit(fanIn) { return Math.sqrt(6 / fanIn); }
+function xavierVariantVar(fanIn, fanOut) { return 2 / (fanIn + fanOut); }
+
+function randn() {
+  var u = 0, v = 0;
+  while (u === 0) { u = Math.random(); }
+  while (v === 0) { v = Math.random(); }
+  return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+}
+
+function getScale(kind, fanIn, fanOut) {
+  if (kind === "xavier_normal") { return { type: "normal", std: xavierNormalStd(fanIn), variance: 1 / fanIn, label: "std = sqrt(1/n_in)" }; }
+  if (kind === "he_normal") { return { type: "normal", std: heNormalStd(fanIn), variance: 2 / fanIn, label: "std = sqrt(2/n_in)" }; }
+  if (kind === "xavier_uniform") { var l1 = xavierUniformLimit(fanIn, fanOut); return { type: "uniform", limit: l1, variance: (l1 * l1) / 3, label: "limit = sqrt(6/(fan_in+fan_out))" }; }
+  if (kind === "he_uniform") { var l2 = heUniformLimit(fanIn); return { type: "uniform", limit: l2, variance: (l2 * l2) / 3, label: "limit = sqrt(6/fan_in)" }; }
+  if (kind === "small") { return { type: "normal", std: 0.01, variance: 0.0001, label: "std = 0.01 (fixed)" }; }
+  return { type: "normal", std: 1.0, variance: 1.0, label: "std = 1.0 (fixed)" };
+}
+
+function sampleWeights(kind, fanIn, fanOut, n) {
+  var s = getScale(kind, fanIn, fanOut);
+  var out = [];
+  for (var i = 0; i < n; i++) {
+    if (s.type === "uniform") { out.push((Math.random() * 2 - 1) * s.limit); }
+    else { out.push(randn() * s.std); }
+  }
+  return out;
+}
+
+function meanStd(arr) {
+  var m = 0; for (var i = 0; i < arr.length; i++) { m += arr[i]; } m /= arr.length;
+  var v = 0; for (var j = 0; j < arr.length; j++) { v += (arr[j] - m) * (arr[j] - m); } v /= arr.length;
+  return { mean: m, std: Math.sqrt(v) };
+}
+
+function fmt(x) { return x.toFixed(3); }
+
+var fanInEl = document.getElementById("fanIn");
+var fanOutEl = document.getElementById("fanOut");
+var initSel = document.getElementById("initSel");
+
+function drawHist(weights, kind) {
+  var c = document.getElementById("hist");
+  var ctx = c.getContext("2d");
+  var W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#08111f"; ctx.fillRect(0, 0, W, H);
+  var min = Math.min.apply(null, weights), max = Math.max.apply(null, weights);
+  var span = Math.max(Math.abs(min), Math.abs(max), 0.05);
+  min = -span; max = span;
+  var bins = 40, counts = new Array(bins).fill(0);
+  for (var i = 0; i < weights.length; i++) {
+    var idx = Math.floor((weights[i] - min) / (max - min) * bins);
+    if (idx < 0) { idx = 0; } if (idx >= bins) { idx = bins - 1; }
+    counts[idx]++;
+  }
+  var maxC = Math.max.apply(null, counts);
+  var padL = 50, padR = 16, padT = 18, padB = 34;
+  var plotW = W - padL - padR, plotH = H - padT - padB;
+  var colors = { xavier_normal:"#38bdf8", xavier_uniform:"#38bdf8", he_normal:"#4ade80", he_uniform:"#4ade80", small:"#fbbf24", plain:"#f43f5e" };
+  ctx.fillStyle = colors[kind] || "#38bdf8";
+  var bw = plotW / bins;
+  for (var b = 0; b < bins; b++) {
+    var h = counts[b] / maxC * plotH;
+    ctx.fillRect(padL + b * bw + 1, padT + plotH - h, bw - 2, h);
+  }
+  ctx.strokeStyle = "#334155"; ctx.beginPath();
+  ctx.moveTo(padL, padT); ctx.lineTo(padL, padT + plotH); ctx.lineTo(padL + plotW, padT + plotH); ctx.stroke();
+  ctx.fillStyle = "#94a3b8"; ctx.font = "12px sans-serif";
+  ctx.fillText(min.toFixed(2), padL, H - 12);
+  ctx.fillText("0", padL + plotW / 2 - 4, H - 12);
+  ctx.fillText(max.toFixed(2), padL + plotW - 36, H - 12);
+  ctx.fillText("weight value", padL + plotW / 2 - 34, H - 0);
+  ctx.fillText("count", 6, padT + 4);
+}
+
+function render() {
+  var fanIn = parseInt(fanInEl.value, 10);
+  var fanOut = parseInt(fanOutEl.value, 10);
+  var kind = initSel.value;
+  document.getElementById("fanInVal").textContent = String(fanIn);
+  document.getElementById("fanOutVal").textContent = String(fanOut);
+  var s = getScale(kind, fanIn, fanOut);
+  var scaleText = (s.type === "uniform") ? ("limit = " + fmt(s.limit)) : ("std = " + fmt(s.std));
+  document.getElementById("scaleVal").textContent = scaleText;
+  document.getElementById("varVal").textContent = s.variance.toFixed(4);
+  var verdictHtml = "";
+  if (kind === "xavier_normal" || kind === "xavier_uniform") { verdictHtml = '<span class="pill good">Good for tanh / sigmoid</span>'; }
+  else if (kind === "he_normal" || kind === "he_uniform") { verdictHtml = '<span class="pill good">Good for ReLU</span>'; }
+  else if (kind === "small") { verdictHtml = '<span class="pill warn">Too small: vanishing gradients</span>'; }
+  else { verdictHtml = '<span class="pill bad">Too large: saturation</span>'; }
+  document.getElementById("verdict").innerHTML = verdictHtml;
+  document.getElementById("formulaBox").textContent =
+    "Xavier normal:  std = sqrt(1/" + fanIn + ") = " + fmt(xavierNormalStd(fanIn)) + "   (variance 1/n_in)\n" +
+    "He normal:      std = sqrt(2/" + fanIn + ") = " + fmt(heNormalStd(fanIn)) + "   (variance 2/n_in)\n" +
+    "Xavier uniform: limit = sqrt(6/(" + fanIn + "+" + fanOut + ")) = " + fmt(xavierUniformLimit(fanIn, fanOut)) + "\n" +
+    "He uniform:     limit = sqrt(6/" + fanIn + ") = " + fmt(heUniformLimit(fanIn)) + "\n" +
+    "Xavier variant: variance = 2/(fan_in+fan_out) = " + xavierVariantVar(fanIn, fanOut).toFixed(4);
+  var rows = [
+    ["Xavier normal", "tanh / sigmoid", "std " + fmt(xavierNormalStd(fanIn)), "glorot_normal", "xavier_normal"],
+    ["Xavier uniform", "tanh / sigmoid", "limit " + fmt(xavierUniformLimit(fanIn, fanOut)), "glorot_uniform (default)", "xavier_uniform"],
+    ["He normal", "ReLU", "std " + fmt(heNormalStd(fanIn)), "he_normal", "he_normal"],
+    ["He uniform", "ReLU", "limit " + fmt(heUniformLimit(fanIn)), "he_uniform", "he_uniform"],
+    ["randn × 0.01", "— (avoid)", "std 0.010", "—", "small"],
+    ["Plain randn", "— (avoid)", "std 1.000", "—", "plain"]
+  ];
+  var html = "";
+  for (var r = 0; r < rows.length; r++) {
+    var sel = (rows[r][4] === kind) ? ' class="sel"' : "";
+    html += "<tr" + sel + "><td>" + rows[r][0] + "</td><td>" + rows[r][1] + "</td><td>" + rows[r][2] + "</td><td>" + rows[r][3] + "</td></tr>";
+  }
+  document.getElementById("allRows").innerHTML = html;
+  var w = sampleWeights(kind, fanIn, fanOut, 5000);
+  document.getElementById("sampleStd").textContent = fmt(meanStd(w).std);
+  drawHist(w, kind);
+}
+
+fanInEl.addEventListener("input", render);
+fanOutEl.addEventListener("input", render);
+initSel.addEventListener("change", render);
+document.getElementById("resampleBtn").addEventListener("click", render);
+render();
+</script>
+</body>
+</html>

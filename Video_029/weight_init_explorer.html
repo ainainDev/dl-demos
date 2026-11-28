@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 29 — Weight Initialization Explorer (What NOT to Do)</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --line:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:14px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:flex-end; }
+  .ctl label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  .ctl output { color:var(--accent); font-weight:700; }
+  .seg { display:flex; gap:6px; flex-wrap:wrap; }
+  .seg button, .btn { background:#1e293b; color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:8px 14px; cursor:pointer; font-size:14px; }
+  .seg button.active { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:700; }
+  .btn { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:700; }
+  .btn.ghost { background:#1e293b; color:var(--text); border-color:var(--line); font-weight:400; }
+  input[type=range] { width:170px; accent-color:var(--accent); }
+  .presets { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .presets button { background:#1e293b; color:var(--text); border:1px dashed var(--line);
+    border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  .presets button:hover { border-color:var(--accent); color:var(--accent); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .stat { background:#111c33; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:20px; font-weight:700; margin-top:2px; }
+  .note { font-size:13px; color:var(--muted); line-height:1.6; }
+  .note b { color:var(--text); }
+  .verdict { border-radius:8px; padding:10px 12px; font-size:14px; margin-bottom:12px; line-height:1.55; }
+  .verdict.bad { background:#3b0a1a; border:1px solid var(--bad); }
+  .verdict.warn { background:#2a1f05; border:1px solid var(--warn); }
+  .verdict.good { background:#052e16; border:1px solid var(--good); }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
+  th, td { border:1px solid var(--line); padding:7px 9px; text-align:left; }
+  th { background:#111c33; color:var(--text); }
+  td.hl { background:#082f49; font-weight:700; }
+  .barwrap { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:13px; }
+  .barwrap .lab { width:150px; color:var(--muted); }
+  .bar { height:16px; border-radius:4px; min-width:2px; }
+  .barwrap .val { font-weight:700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Weight Initialization Explorer — what NOT to do</h1>
+  <p class="sub">Day 29 · CampusX 100 Days of Deep Learning · Zero · Constant 0.5 · Small random (randn × 0.01) · Large random Uniform(0, 1)</p>
+
+  <div class="card">
+    <div class="controls">
+      <div class="ctl"><label>Initialization</label>
+        <div class="seg" id="initSeg">
+          <button data-i="zero" class="active">Zero</button>
+          <button data-i="const">Constant 0.5</button>
+          <button data-i="small">Small ×0.01</button>
+          <button data-i="large">Large U(0,1)</button>
+        </div>
+      </div>
+      <div class="ctl"><label>Activation</label>
+        <div class="seg" id="fnSeg">
+          <button data-f="relu" class="active">ReLU</button>
+          <button data-f="tanh">tanh</button>
+          <button data-f="sigmoid">Sigmoid</button>
+        </div>
+      </div>
+      <div class="ctl"><label>x₁ (CGPA, scaled) <output id="x1Out">1.00</output></label>
+        <input type="range" id="x1" min="-2" max="2" step="0.1" value="1">
+      </div>
+      <div class="ctl"><label>x₂ (IQ, scaled) <output id="x2Out">0.50</output></label>
+        <input type="range" id="x2" min="-2" max="2" step="0.1" value="0.5">
+      </div>
+      <div class="ctl"><label>Target y (package) <output id="yOut">2.00</output></label>
+        <input type="range" id="yt" min="-2" max="4" step="0.1" value="2">
+      </div>
+      <div class="ctl"><label>Learning rate α <output id="lrOut">0.10</output></label>
+        <input type="range" id="lr" min="0.01" max="1" step="0.01" value="0.1">
+      </div>
+    </div>
+    <div class="presets">
+      <span style="color:var(--muted);font-size:13px;align-self:center;">Video cases:</span>
+      <button data-preset="zeroRelu">Zero + ReLU — stuck at 0</button>
+      <button data-preset="zeroSig">Zero + sigmoid — σ(0)=0.5 symmetry</button>
+      <button data-preset="const">Constant 0.5 — same trap</button>
+      <button data-preset="small">Small ×0.01 — vanishing</button>
+      <button data-preset="large">Large U(0,1) — saturation</button>
+    </div>
+    <p class="note" style="margin:10px 0 0">Tiny network from the video: <b>2 inputs → 2 hidden neurons → 1 output</b> (ŷ = v₁a₁ + v₂a₂).
+      <b>All</b> weights — hidden and output — get the selected initialization, exactly as in the video's <code>get_weights</code>/<code>set_weights</code> demos; biases are 0.
+      Small/large weights below are <b>fixed example draws</b> so every run is reproducible. Press <b>Train one step</b> repeatedly and watch whether the weights move, stay equal, vanish, or explode.</p>
+  </div>
+
+  <div class="card">
+    <div class="verdict bad" id="verdict"></div>
+    <div class="stats">
+      <div class="stat"><div class="k">z₁ / z₂</div><div class="v" id="stZ">0 / 0</div></div>
+      <div class="stat"><div class="k">a₁ / a₂</div><div class="v" id="stA">0 / 0</div></div>
+      <div class="stat"><div class="k">f′(z₁) / f′(z₂)</div><div class="v" id="stD">0 / 0</div></div>
+      <div class="stat"><div class="k">ŷ (v₁a₁+v₂a₂) vs y</div><div class="v" id="stY">0 vs 2</div></div>
+      <div class="stat"><div class="k">Steps taken</div><div class="v" id="stStep">0</div></div>
+      <div class="stat"><div class="k">Weights equal?</div><div class="v" id="stEq">—</div></div>
+    </div>
+    <table id="wTable">
+      <thead><tr><th>Weight</th><th>Value</th><th>Gradient ∂L/∂w</th><th>After one step (w − α·∂L/∂w)</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+      <button class="btn" id="stepBtn">Train one step</button>
+      <button class="btn ghost" id="step10Btn">Train 10 steps</button>
+      <button class="btn ghost" id="resetBtn">Reset weights</button>
+    </div>
+    <p class="note" style="margin:12px 0 0">Loss is L = ½(ŷ − y)², so ∂L/∂w₁₁ = (ŷ−y)·v₁·f′(z₁)·x₁, ∂L/∂w₁₂ = (ŷ−y)·v₂·f′(z₂)·x₁ (likewise for x₂), and ∂L/∂v₁ = (ŷ−y)·a₁.
+      A gradient is 0 whenever <b>any</b> factor is 0 — f′(z) = 0 (ReLU at z = 0), a = 0 (tanh at z = 0 kills ∂L/∂v), or v = 0 (zero output weights kill ∂L/∂w).
+      If <b>a₁ = a₂, f′(z₁) = f′(z₂) and v₁ = v₂</b>, the paired gradients are identical — the weights stay equal forever and the layer acts as a single linear neuron.</p>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:17px;margin:0 0 6px;">Wide-layer check — 500 inputs, 500 neurons (the video's deep-net setup)</h2>
+    <p class="note" style="margin:0 0 10px">Simulates a forward pass with inputs ~N(0, 1) and the selected initialization + activation.
+      Small init: watch the activation std collapse layer by layer (vanishing gradients). Large init: watch tanh/sigmoid pile at the extremes (saturation, f′ ≈ 0),
+      while ReLU passes large values through — the video's example is <b>z = 250 → output 250</b>.</p>
+    <button class="btn" id="wideBtn">Run 500×500 forward pass</button>
+    <div id="wideOut" style="margin-top:12px;"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- activations, exactly as in notes_029 ----
+function relu(x){ return Math.max(0, x); }
+function reluD(x){ return x > 0 ? 1 : 0; }            // derivative 0 at z=0 (notes Case 1)
+function tanhF(x){ return Math.tanh(x); }
+function tanhD(x){ var t = Math.tanh(x); return 1 - t * t; }
+function sigmoid(x){ return 1 / (1 + Math.exp(-x)); }
+function sigmoidD(x){ var s = sigmoid(x); return s * (1 - s); }
+
+var FNS = {
+  relu:    { label:"ReLU",    f:relu,    d:reluD },
+  tanh:    { label:"tanh",    f:tanhF,   d:tanhD },
+  sigmoid: { label:"Sigmoid", f:sigmoid, d:sigmoidD }
+};
+
+// ---- initial weights for the tiny net (biases 0) ----
+// W = [w11,w12,w21,w22, v1,v2] — hidden AND output weights, as in the video demos.
+// small: fixed randn draws x 0.01; large: fixed Uniform(0,1) draws.
+function initialWeights(init){
+  if (init === "zero")  return [0, 0, 0, 0, 0, 0];
+  if (init === "const") return [0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+  if (init === "small") return [0.82 * 0.01, -1.24 * 0.01, 0.51 * 0.01, -0.93 * 0.01, 0.34 * 0.01, -0.67 * 0.01];
+  return [0.83, 0.21, 0.64, 0.47, 0.58, 0.92];                   // large Uniform(0,1) example draws
+}
+
+// forward + gradients for one example. W = [w11,w12,w21,w22,v1,v2], biases 0, yhat = v1*a1 + v2*a2.
+function forwardGrads(W, x1, x2, y, fnKey){
+  var fn = FNS[fnKey];
+  var z1 = W[0] * x1 + W[2] * x2;   // w11*x1 + w21*x2
+  var z2 = W[1] * x1 + W[3] * x2;   // w12*x1 + w22*x2
+  var a1 = fn.f(z1), a2 = fn.f(z2);
+  var yhat = W[4] * a1 + W[5] * a2;
+  var err = yhat - y;
+  var d1 = fn.d(z1), d2 = fn.d(z2);
+  var grads = [err * W[4] * d1 * x1, err * W[5] * d2 * x1,
+               err * W[4] * d1 * x2, err * W[5] * d2 * x2,
+               err * a1, err * a2];
+  return { z1:z1, z2:z2, a1:a1, a2:a2, d1:d1, d2:d2, yhat:yhat, err:err, grads:grads };
+}
+function gdStep(W, grads, lr){
+  return W.map(function(w, i){ return w - lr * grads[i]; });
+}
+
+// ---- seeded RNG for the wide-layer sim (mulberry32 + Box-Muller) ----
+function mulberry32(seed){
+  return function(){
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    var t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function makeRandn(rng){
+  var spare = null;
+  return function(){
+    if (spare !== null){ var v = spare; spare = null; return v; }
+    var u = 0, v2 = 0, s = 0;
+    do { u = rng() * 2 - 1; v2 = rng() * 2 - 1; s = u * u + v2 * v2; } while (s >= 1 || s === 0);
+    var m = Math.sqrt(-2 * Math.log(s) / s);
+    spare = v2 * m;
+    return u * m;
+  };
+}
+function stats(arr){
+  var n = arr.length, mean = 0, i;
+  for (i = 0; i < n; i++) mean += arr[i];
+  mean /= n;
+  var v = 0;
+  for (i = 0; i < n; i++){ var d = arr[i] - mean; v += d * d; }
+  return { mean:mean, std:Math.sqrt(v / n) };
+}
+// One wide layer: inputs matrix (rows x fanIn) -> activations (rows x fanOut).
+function wideLayer(inputs, rows, fanIn, fanOut, init, fnKey, rng, randn){
+  var W = new Float64Array(fanIn * fanOut);
+  var i, j, r;
+  for (i = 0; i < W.length; i++){
+    if (init === "zero") W[i] = 0;
+    else if (init === "const") W[i] = 0.5;
+    else if (init === "small") W[i] = randn() * 0.01;
+    else W[i] = rng(); // Uniform(0,1)
+  }
+  var fn = FNS[fnKey];
+  var out = new Float64Array(rows * fanOut);
+  var derivs = new Float64Array(rows * fanOut);
+  for (r = 0; r < rows; r++){
+    for (j = 0; j < fanOut; j++){
+      var z = 0;
+      for (i = 0; i < fanIn; i++) z += inputs[r * fanIn + i] * W[i * fanOut + j];
+      out[r * fanOut + j] = fn.f(z);
+      derivs[r * fanOut + j] = fn.d(z);
+    }
+  }
+  return { acts:out, derivs:derivs };
+}
+function runWide(init, fnKey){
+  var rng = mulberry32(29), randn = makeRandn(rng);
+  var ROWS = 100, FAN = 500;
+  var X = new Float64Array(ROWS * FAN);
+  for (var i = 0; i < X.length; i++) X[i] = randn();
+  var layers = [], cur = X;
+  for (var L = 0; L < 3; L++){
+    var res = wideLayer(cur, ROWS, FAN, FAN, init, fnKey, rng, randn);
+    var s = stats(res.acts), ds = stats(res.derivs);
+    var sat = 0;
+    for (var k = 0; k < res.acts.length; k++){
+      var a = res.acts[k];
+      if (fnKey === "tanh" && Math.abs(a) > 0.99) sat++;
+      if (fnKey === "sigmoid" && (a < 0.01 || a > 0.99)) sat++;
+    }
+    layers.push({ mean:s.mean, std:s.std, dmean:ds.mean, satFrac:sat / res.acts.length });
+    cur = res.acts;
+  }
+  return layers;
+}
+
+if (typeof module !== "undefined" && module.exports){
+  module.exports = { relu:relu, reluD:reluD, tanhF:tanhF, tanhD:tanhD, sigmoid:sigmoid, sigmoidD:sigmoidD,
+                     initialWeights:initialWeights, forwardGrads:forwardGrads, gdStep:gdStep, runWide:runWide };
+}
+
+// ================= DOM (browser only) =================
+if (typeof document !== "undefined"){
+  var state = { init:"zero", fn:"relu", x1:1, x2:0.5, y:2, lr:0.1, W:initialWeights("zero"), steps:0 };
+
+  function fmt(v){ if (Math.abs(v) < 0.00005) v = 0; return v.toFixed(3); }
+  function fmt2(v){ if (Math.abs(v) < 0.00005) v = 0; return v.toFixed(2); }
+
+  function verdictFor(fg){
+    var allZeroGrad = fg.grads.every(function(g){ return g === 0; });
+    var pairedEqual = Math.abs(fg.grads[0] - fg.grads[1]) < 1e-12 && Math.abs(fg.grads[2] - fg.grads[3]) < 1e-12 && Math.abs(fg.grads[4] - fg.grads[5]) < 1e-12;
+    var wEqual = Math.abs(state.W[0] - state.W[1]) < 1e-12 && Math.abs(state.W[2] - state.W[3]) < 1e-12 && Math.abs(state.W[4] - state.W[5]) < 1e-12;
+    if (allZeroGrad){
+      return { cls:"bad", html:"<b>No training at all.</b> Every gradient is 0, so w<sub>new</sub> = w<sub>old</sub> — the weights stay stuck forever. " +
+        "In the video's code demo this model predicts one class for everyone (<b>50% accuracy</b>). Try sigmoid to see the other zero-init failure." };
+    }
+    if (pairedEqual && wEqual){
+      var extra = "";
+      if (state.fn === "sigmoid" && state.init === "zero"){
+        extra = " Here σ(0) = 0.5, so a₁ = a₂ = 0.5: on the first step only the output weights v₁, v₂ move (together), then the hidden weights start moving — still together, forever.";
+      }
+      return { cls:"bad", html:"<b>Symmetry trap.</b> a₁ = a₂ and the paired gradients are identical, so the weights from each input stay equal forever. " +
+        "The layer behaves as a <b>single neuron</b> — a linear model with a straight-line boundary, however many neurons you add." + extra };
+    }
+    if (state.init === "small"){
+      return { cls:"warn", html:"<b>Symmetry is broken, but the steps are tiny.</b> Weights are ~0.01, so z and the gradients are very small. " +
+        "In the video's deep net (500 inputs, 500 neurons) this becomes the <b>vanishing gradient problem</b>; with ReLU it still trains, but needed " +
+        "<b>~2000 epochs / ~5 minutes</b> just to start converging. Run the wide-layer check below." };
+    }
+    if (state.init === "large"){
+      if (state.fn === "relu"){
+        return { cls:"warn", html:"<b>No saturation — large values pass straight through.</b> ReLU does not cap positive z (video example: z = 250 → output 250), " +
+          "so large z means large gradients and huge update steps: <b>unstable training</b> that may never settle. Watch the step size in the table." };
+      }
+      return { cls:"warn", html:"<b>Saturation risk.</b> Large weights make z large, pushing " + FNS[state.fn].label + " to its extremes where f′(z) ≈ 0. " +
+        "Gradients shrink again — slow convergence, or vanishing gradients in a deep net. Run the wide-layer check below." };
+    }
+    return { cls:"good", html:"<b>Neurons are distinct.</b> Different weights give different z, different activations and different gradients, so each neuron can learn a different feature." };
+  }
+
+  function render(){
+    var fg = forwardGrads(state.W, state.x1, state.x2, state.y, state.fn);
+    document.getElementById("stZ").textContent = fmt2(fg.z1) + " / " + fmt2(fg.z2);
+    document.getElementById("stA").textContent = fmt2(fg.a1) + " / " + fmt2(fg.a2);
+    document.getElementById("stD").textContent = fmt2(fg.d1) + " / " + fmt2(fg.d2);
+    document.getElementById("stY").textContent = fmt2(fg.yhat) + " vs " + fmt2(state.y);
+    document.getElementById("stStep").textContent = state.steps;
+    var wEqual = Math.abs(state.W[0] - state.W[1]) < 1e-12 && Math.abs(state.W[2] - state.W[3]) < 1e-12 && Math.abs(state.W[4] - state.W[5]) < 1e-12;
+    document.getElementById("stEq").textContent = wEqual ? "YES — clones" : "No — distinct";
+    document.getElementById("x1Out").textContent = state.x1.toFixed(2);
+    document.getElementById("x2Out").textContent = state.x2.toFixed(2);
+    document.getElementById("yOut").textContent = state.y.toFixed(2);
+    document.getElementById("lrOut").textContent = state.lr.toFixed(2);
+    var v = verdictFor(fg);
+    var vel = document.getElementById("verdict");
+    vel.className = "verdict " + v.cls;
+    vel.innerHTML = v.html;
+    var names = ["w₁₁ (x₁→n₁)", "w₁₂ (x₁→n₂)", "w₂₁ (x₂→n₁)", "w₂₂ (x₂→n₂)", "v₁ (n₁→ŷ)", "v₂ (n₂→ŷ)"];
+    var next = gdStep(state.W, fg.grads, state.lr);
+    var tbody = document.querySelector("#wTable tbody");
+    tbody.innerHTML = "";
+    names.forEach(function(nm, i){
+      var tr = document.createElement("tr");
+      [nm, fmt(state.W[i]), fmt(fg.grads[i]), fmt(next[i])].forEach(function(c, ci){
+        var td = document.createElement("td");
+        td.textContent = c;
+        if (ci > 0 && fg.grads[i] === 0) td.className = "hl";
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+  }
+
+  function resetWeights(){
+    state.W = initialWeights(state.init);
+    state.steps = 0;
+    render();
+  }
+  function doSteps(n){
+    for (var i = 0; i < n; i++){
+      var fg = forwardGrads(state.W, state.x1, state.x2, state.y, state.fn);
+      state.W = gdStep(state.W, fg.grads, state.lr);
+      state.steps++;
+    }
+    render();
+  }
+  function syncSeg(id, attr, val){
+    Array.prototype.forEach.call(document.querySelectorAll("#" + id + " button"), function(x){
+      x.classList.toggle("active", x.getAttribute(attr) === val);
+    });
+  }
+
+  document.getElementById("initSeg").addEventListener("click", function(e){
+    var b = e.target.closest("button"); if (!b) return;
+    state.init = b.getAttribute("data-i");
+    syncSeg("initSeg", "data-i", state.init);
+    resetWeights();
+  });
+  document.getElementById("fnSeg").addEventListener("click", function(e){
+    var b = e.target.closest("button"); if (!b) return;
+    state.fn = b.getAttribute("data-f");
+    syncSeg("fnSeg", "data-f", state.fn);
+    render();
+  });
+  document.getElementById("x1").addEventListener("input", function(){ state.x1 = parseFloat(this.value); render(); });
+  document.getElementById("x2").addEventListener("input", function(){ state.x2 = parseFloat(this.value); render(); });
+  document.getElementById("yt").addEventListener("input", function(){ state.y = parseFloat(this.value); render(); });
+  document.getElementById("lr").addEventListener("input", function(){ state.lr = parseFloat(this.value); render(); });
+  document.getElementById("stepBtn").addEventListener("click", function(){ doSteps(1); });
+  document.getElementById("step10Btn").addEventListener("click", function(){ doSteps(10); });
+  document.getElementById("resetBtn").addEventListener("click", resetWeights);
+
+  document.querySelector(".presets").addEventListener("click", function(e){
+    var b = e.target.closest("button"); if (!b) return;
+    var p = b.getAttribute("data-preset");
+    if (p === "zeroRelu"){ state.init = "zero"; state.fn = "relu"; }
+    if (p === "zeroSig"){ state.init = "zero"; state.fn = "sigmoid"; }
+    if (p === "const"){ state.init = "const"; state.fn = "sigmoid"; }
+    if (p === "small"){ state.init = "small"; state.fn = "tanh"; }
+    if (p === "large"){ state.init = "large"; state.fn = "tanh"; }
+    syncSeg("initSeg", "data-i", state.init);
+    syncSeg("fnSeg", "data-f", state.fn);
+    resetWeights();
+  });
+
+  document.getElementById("wideBtn").addEventListener("click", function(){
+    var out = document.getElementById("wideOut");
+    out.innerHTML = "<p class='note'>Running…</p>";
+    setTimeout(function(){
+      var layers = runWide(state.init, state.fn);
+      var maxStd = Math.max.apply(null, layers.map(function(l){ return l.std; }).concat([0.001]));
+      var html = "";
+      layers.forEach(function(l, i){
+        var pct = Math.max(1, Math.round(l.std / maxStd * 100));
+        var color = l.std < 0.02 ? "#f43f5e" : (l.std < 0.3 ? "#fbbf24" : "#4ade80");
+        html += "<div class='barwrap'><span class='lab'>Layer " + (i + 1) + " act. std</span>" +
+          "<span class='bar' style='width:" + pct * 3 + "px;background:" + color + "'></span>" +
+          "<span class='val'>" + l.std.toFixed(4) + "</span>" +
+          "<span style='color:var(--muted)'>mean " + l.mean.toFixed(3) + " · avg f′ " + l.dmean.toFixed(4) +
+          (state.fn !== "relu" ? " · saturated " + Math.round(l.satFrac * 100) + "%" : "") + "</span></div>";
+      });
+      var msg;
+      if (state.init === "zero" && state.fn !== "sigmoid"){
+        msg = "<b>Dead.</b> All activations are 0 and all derivatives are 0 — no gradient can flow. Weights stay 0 forever (50% accuracy in the demo).";
+      } else if (state.init === "zero" || state.init === "const"){
+        msg = "<b>Clones.</b> Every neuron computes the same activation, so the whole 500-neuron layer behaves as one neuron. Std across neurons is 0 by construction — symmetry was never broken.";
+      } else if (state.init === "small"){
+        msg = "<b>Vanishing.</b> The activation std collapses layer by layer toward 0, and backprop multiplies many small derivatives — gradients effectively become 0 and weights barely move." +
+          (state.fn === "relu" ? " ReLU weakens the problem (small positives pass through) but convergence is extremely slow — ~2000 epochs / ~5 minutes in the video just to start." : "");
+      } else if (state.fn === "relu"){
+        msg = "<b>Exploding side.</b> ReLU passes large z through unchanged (z = 250 → 250), so activations and gradients stay large and updates overshoot — unstable training.";
+      } else {
+        msg = "<b>Saturated.</b> Most activations sit at the extremes where f′ ≈ 0, so gradients vanish again — slow convergence at best.";
+      }
+      out.innerHTML = html + "<p class='note' style='margin-top:10px'>" + msg + "</p>";
+    }, 30);
+  });
+
+  render();
+}
+</script>
+</body>
+</html>

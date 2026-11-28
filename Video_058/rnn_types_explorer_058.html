@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 58 — Types of RNN Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--line:#1e293b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+  .wrap{max-width:1020px;margin:0 auto;padding:24px 18px 40px}
+  h1{font-size:24px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 16px;font-size:15px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0}
+  .card h2{font-size:16px;margin:0 0 10px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  label{font-size:14px;color:var(--mut)}
+  select{background:#111827;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:15px}
+  button{background:#0ea5e9;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer}
+  button.secondary{background:#1e293b;color:var(--txt);border:1px solid var(--line)}
+  button:disabled{opacity:.45;cursor:default}
+  .formula{background:#020617;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;overflow-x:auto;white-space:nowrap}
+  table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:#111827;color:var(--txt)}
+  td{color:var(--txt)}
+  .mut{color:var(--mut)}
+  .pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;border:1px solid var(--line)}
+  .pos{color:var(--good);border-color:var(--good)}
+  .neg{color:var(--bad);border-color:var(--bad)}
+  .warnp{color:var(--warn);border-color:var(--warn)}
+  .note{font-size:13.5px;color:var(--mut)}
+  .warn{color:var(--warn)}
+  code{background:#020617;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:13px}
+  .blocks{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin-top:10px}
+  .blk{border:1.5px solid var(--acc);border-radius:10px;padding:10px 12px;min-width:128px;text-align:center;background:#020617}
+  .blk .t{font-size:12px;color:var(--mut);font-weight:700}
+  .blk .cell{font-weight:700;font-size:15px;margin:4px 0}
+  .blk .io{font-size:13px;color:var(--txt)}
+  .blk .out{font-size:13px;color:var(--good);font-weight:700}
+  .blk .noout{font-size:13px;color:var(--mut)}
+  .blk.dec{border-color:var(--warn)}
+  .blk.ann{border-color:var(--bad)}
+  .blk.dim{opacity:.38}
+  .arrow{align-self:center;color:var(--good);font-size:20px;font-weight:700}
+  .arrow.ctx{color:var(--warn);font-size:13px;text-align:center;max-width:74px}
+  pre{background:#020617;border:1px solid var(--line);border-radius:8px;padding:12px;overflow-x:auto;font-size:13px;line-height:1.55}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 58 — Types of RNN, unfolded</h1>
+  <p class="sub">Pick an architecture and step through its timesteps. The only question that decides the shape is: what is sequential on each side? Watch <em>when</em> inputs are consumed and <em>when</em> outputs appear — that timing is the whole taxonomy.</p>
+
+  <div class="card">
+    <h2>1 · Pick a type</h2>
+    <div class="row">
+      <label for="typeSel">Architecture</label>
+      <select id="typeSel">
+        <option value="m2o">Many-to-one — sequence in, one value out</option>
+        <option value="o2m">One-to-many — one value in, sequence out</option>
+        <option value="m2m_same">Many-to-many, same length — one output per step</option>
+        <option value="m2m_var">Many-to-many, variable length — encoder–decoder</option>
+        <option value="o2o">One-to-one — NOT an RNN (ANN / CNN)</option>
+      </select>
+      <button id="stepBtn" type="button">Step forward ▸</button>
+      <button id="runBtn" type="button" class="secondary">Run all steps</button>
+      <button id="resetBtn" type="button" class="secondary">Reset</button>
+      <span id="status" class="pill">Ready</span>
+    </div>
+    <p class="note">Demo lengths: 4 input timesteps where a sequence goes in, 4 output timesteps where a sequence comes out — except variable-length many-to-many, which uses 4 in and 3 out so you can see the lengths differ. The video's translation example happens to be 4 words to 4 words; the point is that equality is not guaranteed.</p>
+  </div>
+
+  <div class="card">
+    <h2>2 · Shapes, <code>return_sequences</code>, and examples</h2>
+    <div id="info"></div>
+  </div>
+
+  <div class="card">
+    <h2>3 · Unfolded blocks (step through them)</h2>
+    <div id="blocks"><p class="mut">Press “Step forward” to reveal timestep 1.</p></div>
+    <div id="timeline"></div>
+  </div>
+
+  <div class="card">
+    <h2>4 · The Keras shape of it</h2>
+    <div id="code"></div>
+    <p class="note">These are the minimal illustrations from the notes (no code was written in the video itself). Variable-length many-to-many is not a single <code>SimpleRNN</code> flag — it needs an encoder stage and a decoder stage, built properly with sequence-to-sequence models later.</p>
+  </div>
+
+  <p class="note">Technically there are only <strong>three</strong> RNN types — many-to-one, one-to-many, and many-to-many (same length and variable length). One-to-one has no recurrence, no feedback, and no timesteps: it is an ANN or a CNN, included only for contrast. Many-to-many is also called sequence-to-sequence; the variable-length form is the encoder–decoder architecture.</p>
+</div>
+
+<script>
+"use strict";
+// Demo lengths (illustrative, chosen so timing is visible).
+var T_IN = 4;    // input timesteps where a sequence goes in
+var T_OUT = 4;   // output timesteps where a sequence comes out
+var T_OUT_VAR = 3; // variable-length output count (differs from T_IN on purpose)
+
+var TYPES = {
+  m2o: {
+    name: "Many-to-one",
+    formula: "x1..xT  ->  y-hat at last step only:  y-hat = sigmoid(W_hy . h_T + b_y)",
+    inputShape: "Sequence (T, d) — e.g. (50, 1) in the notes illustration",
+    outputShape: "One value — e.g. Dense(1, sigmoid)",
+    retSeq: "False",
+    retSeqWhy: "Only the last hidden state is used, so the layer returns just that one output.",
+    examples: "Sentiment analysis: text in, sentiment 1 or 0 out. Rating prediction: review text in, star rating 1–5 out.",
+    code: "model = Sequential()\nmodel.add(SimpleRNN(32, input_shape=(50, 1), return_sequences=False))\nmodel.add(Dense(1, activation='sigmoid'))  # one prediction"
+  },
+  o2m: {
+    name: "One-to-many",
+    formula: "single x  ->  y1..yT, one output per timestep after the single input",
+    inputShape: "One non-sequential value — e.g. (1, 1) in the notes illustration",
+    outputShape: "Sequence (T, classes) — e.g. Dense(10, softmax), one output per timestep",
+    retSeq: "True",
+    retSeqWhy: "An output is needed at every timestep, so the layer returns the full sequence.",
+    examples: "Image captioning: image in, \"a man is playing cricket\" out. Music generation: one seed input, notes keep coming.",
+    code: "model = Sequential()\nmodel.add(SimpleRNN(32, input_shape=(1, 1), return_sequences=True))\nmodel.add(Dense(10, activation='softmax'))  # one output per timestep"
+  },
+  m2m_same: {
+    name: "Many-to-many, same length",
+    formula: "x1..xT  ->  y1..yT  (T in = T out, one output per input step)",
+    inputShape: "Sequence (T, d) — e.g. (50, 1)",
+    outputShape: "Sequence (T, classes) — e.g. Dense(5, softmax), a tag per word",
+    retSeq: "True",
+    retSeqWhy: "Every input timestep needs its own output, so the layer returns all timesteps.",
+    examples: "Part-of-speech tagging: a label per word. Named entity recognition: entity or not per word — \"Let's meet at 7:00 PM at the airport\".",
+    code: "model = Sequential()\nmodel.add(SimpleRNN(32, input_shape=(50, 1), return_sequences=True))\nmodel.add(Dense(5, activation='softmax'))  # e.g. a tag per word"
+  },
+  m2m_var: {
+    name: "Many-to-many, variable length (encoder–decoder)",
+    formula: "x1..xT_in  ->  y1..yT_out  (lengths can differ; outputs start after last input)",
+    inputShape: "Sequence (T_in, d) read by the encoder",
+    outputShape: "Sequence (T_out, classes) emitted by the decoder; T_in need not equal T_out",
+    retSeq: "Encoder False / decoder True (two stages)",
+    retSeqWhy: "The encoder compresses the whole input into a context; the decoder then emits a sequence. Not a single-layer flag.",
+    examples: "Machine translation: \"Hey my name is Nitish\" -> \"Mera naam Nitish hai\". Read the whole sentence first — word-by-word would lose grammar and context.",
+    code: "# Two stages (built fully with seq2seq models later):\n# encoder reads x1..xT_in -> context\n# decoder emits y1..yT_out from that context\n# (no single SimpleRNN flag does this)"
+  },
+  o2o: {
+    name: "One-to-one — not an RNN",
+    formula: "single x  ->  y-hat in one timestep:  y-hat = f(Wx + b), no recurrence",
+    inputShape: "One non-sequential value (e.g. an image)",
+    outputShape: "One non-sequential value (e.g. cat or not)",
+    retSeq: "N/A — no recurrent layer",
+    retSeqWhy: "There are no timesteps and no feedback, so return_sequences does not apply. This is an ANN / CNN.",
+    examples: "Image classification: image in, 1 or 0 (cat or not) out. Included only to show what falls outside RNNs.",
+    code: "# Not an RNN at all — a plain feedforward net, e.g.:\n# model = Sequential([Dense(...), Dense(1, activation='sigmoid')])"
+  }
+};
+
+// Build the timestep timeline for a type. Each step:
+// {t, cell, hasInput, inputLabel, hasOutput, outputLabel, phase}
+function buildTimeline(key) {
+  var steps = [];
+  var i;
+  if (key === "m2o") {
+    for (i = 1; i <= T_IN; i++) {
+      steps.push({ t: i, cell: "RNN", hasInput: true, inputLabel: "x" + i,
+        hasOutput: (i === T_IN), outputLabel: (i === T_IN ? "y-hat (prediction)" : ""),
+        phase: (i === T_IN ? "predict" : "read") });
+    }
+  } else if (key === "o2m") {
+    for (i = 1; i <= T_OUT; i++) {
+      steps.push({ t: i, cell: "RNN", hasInput: (i === 1), inputLabel: (i === 1 ? "x (once)" : ""),
+        hasOutput: true, outputLabel: "y" + i, phase: "emit" });
+    }
+  } else if (key === "m2m_same") {
+    for (i = 1; i <= T_IN; i++) {
+      steps.push({ t: i, cell: "RNN", hasInput: true, inputLabel: "x" + i,
+        hasOutput: true, outputLabel: "y" + i + " tag", phase: "read+emit" });
+    }
+  } else if (key === "m2m_var") {
+    for (i = 1; i <= T_IN; i++) {
+      steps.push({ t: i, cell: "ENC", hasInput: true, inputLabel: "x" + i,
+        hasOutput: false, outputLabel: "", phase: "encode" });
+    }
+    for (i = 1; i <= T_OUT_VAR; i++) {
+      steps.push({ t: T_IN + i, cell: "DEC", hasInput: false, inputLabel: "",
+        hasOutput: true, outputLabel: "y" + i, phase: "decode" });
+    }
+  } else if (key === "o2o") {
+    steps.push({ t: 1, cell: "ANN/CNN", hasInput: true, inputLabel: "x",
+      hasOutput: true, outputLabel: "y-hat", phase: "single step" });
+  }
+  return steps;
+}
+
+function countInputs(steps) {
+  var n = 0;
+  for (var i = 0; i < steps.length; i++) { if (steps[i].hasInput) { n += 1; } }
+  return n;
+}
+function countOutputs(steps) {
+  var n = 0;
+  for (var i = 0; i < steps.length; i++) { if (steps[i].hasOutput) { n += 1; } }
+  return n;
+}
+function firstOutputStep(steps) {
+  for (var i = 0; i < steps.length; i++) { if (steps[i].hasOutput) { return steps[i].t; } }
+  return -1;
+}
+function lastInputStep(steps) {
+  var last = -1;
+  for (var i = 0; i < steps.length; i++) { if (steps[i].hasInput) { last = steps[i].t; } }
+  return last;
+}
+
+var currentKey = "m2o";
+var timeline = buildTimeline(currentKey);
+var shown = 0;
+
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function renderInfo() {
+  var info = TYPES[currentKey];
+  var html = '<div class="formula">' + esc(info.formula) + '</div>';
+  html += '<table><tr><th>Aspect</th><th>' + esc(info.name) + '</th></tr>';
+  html += '<tr><td>Input</td><td>' + esc(info.inputShape) + '</td></tr>';
+  html += '<tr><td>Output</td><td>' + esc(info.outputShape) + '</td></tr>';
+  html += '<tr><td><code>return_sequences</code></td><td><strong>' + esc(info.retSeq) + '</strong> — ' + esc(info.retSeqWhy) + '</td></tr>';
+  html += '<tr><td>Video examples</td><td>' + esc(info.examples) + '</td></tr>';
+  html += '</table>';
+  document.getElementById("info").innerHTML = html;
+  document.getElementById("code").innerHTML = '<pre>' + esc(info.code) + '</pre>';
+}
+function renderBlocks() {
+  var el = document.getElementById("blocks");
+  if (shown === 0) {
+    el.innerHTML = '<p class="mut">Press “Step forward” to reveal timestep 1.</p>';
+    document.getElementById("timeline").innerHTML = "";
+    return;
+  }
+  var html = '<div class="blocks">';
+  for (var i = 0; i < shown; i++) {
+    var s = timeline[i];
+    var cls = "blk";
+    if (s.cell === "DEC") { cls += " dec"; }
+    if (s.cell === "ANN/CNN") { cls += " ann"; }
+    if (i > 0) {
+      var prev = timeline[i - 1];
+      if (prev.cell === "ENC" && s.cell === "DEC") {
+        html += '<div class="arrow ctx">— context →</div>';
+      } else {
+        html += '<div class="arrow">→</div>';
+      }
+    }
+    html += '<div class="' + cls + '"><div class="t">t = ' + s.t + ' · ' + esc(s.phase) + '</div>';
+    html += '<div class="cell">' + esc(s.cell) + '</div>';
+    html += '<div class="io">in: ' + (s.hasInput ? esc(s.inputLabel) : "—") + '</div>';
+    html += s.hasOutput
+      ? '<div class="out">out: ' + esc(s.outputLabel) + '</div>'
+      : '<div class="noout">out: —</div>';
+    html += '</div>';
+  }
+  html += '</div>';
+  el.innerHTML = html;
+  // Timeline table for the revealed steps + live checks
+  var thtml = '<table><tr><th>t</th><th>Cell</th><th>Input?</th><th>Output?</th><th>Phase</th></tr>';
+  for (var j = 0; j < shown; j++) {
+    var st = timeline[j];
+    thtml += '<tr><td>' + st.t + '</td><td>' + esc(st.cell) + '</td><td>' +
+      (st.hasInput ? esc(st.inputLabel) : "—") + '</td><td>' +
+      (st.hasOutput ? esc(st.outputLabel) : "—") + '</td><td>' + esc(st.phase) + '</td></tr>';
+  }
+  thtml += '</table>';
+  var nIn = countInputs(timeline);
+  var nOut = countOutputs(timeline);
+  var firstOut = firstOutputStep(timeline);
+  var lastIn = lastInputStep(timeline);
+  thtml += '<p class="note">Full-run counts: ' + nIn + ' input step(s), ' + nOut + ' output step(s). ' +
+    'First output at t = ' + firstOut + '; last input at t = ' + lastIn + '.</p>';
+  if (currentKey === "m2m_same") {
+    thtml += '<p class="note">Check: same-length means inputs = outputs (' + nIn + ' = ' + nOut + '), with an output at every timestep.</p>';
+  }
+  if (currentKey === "m2m_var") {
+    thtml += '<p class="note">Check: outputs start at t = ' + firstOut + ', strictly after the last input at t = ' + lastIn +
+      ' — and ' + nIn + ' inputs need not equal ' + nOut + ' outputs.</p>';
+  }
+  if (currentKey === "m2o") {
+    thtml += '<p class="note">Check: exactly one output, at the last timestep (t = ' + firstOut + ').</p>';
+  }
+  if (currentKey === "o2m") {
+    thtml += '<p class="note">Check: exactly one input (t = 1), then an output at every timestep.</p>';
+  }
+  if (currentKey === "o2o") {
+    thtml += '<p class="note warn">One step only — no recurrence. This is why one-to-one is not an RNN.</p>';
+  }
+  document.getElementById("timeline").innerHTML = thtml;
+}
+function updateStatus() {
+  var el = document.getElementById("status");
+  var btn = document.getElementById("stepBtn");
+  if (shown === 0) { el.textContent = "Ready — 0 of " + timeline.length + " steps shown"; btn.disabled = false; }
+  else if (shown < timeline.length) { el.textContent = "Shown t = 1.." + shown + " of " + timeline.length; btn.disabled = false; }
+  else { el.textContent = "Done — all " + timeline.length + " steps shown"; btn.disabled = true; }
+}
+function doStep() {
+  if (shown >= timeline.length) { return; }
+  shown += 1;
+  renderBlocks();
+  updateStatus();
+}
+function resetAll() {
+  shown = 0;
+  renderBlocks();
+  updateStatus();
+}
+function onTypeChange() {
+  currentKey = document.getElementById("typeSel").value;
+  timeline = buildTimeline(currentKey);
+  renderInfo();
+  resetAll();
+}
+function init() {
+  document.getElementById("typeSel").addEventListener("change", onTypeChange);
+  document.getElementById("stepBtn").addEventListener("click", doStep);
+  document.getElementById("runBtn").addEventListener("click", function () {
+    while (shown < timeline.length) { doStep(); }
+  });
+  document.getElementById("resetBtn").addEventListener("click", resetAll);
+  renderInfo();
+  resetAll();
+}
+document.addEventListener("DOMContentLoaded", init);
+</script>
+</body>
+</html>

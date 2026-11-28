@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admission Chance Explorer — 7 → 7 → 1 ANN (Day 13)</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --txt:#e2e8f0; --mut:#94a3b8;
+          --acc:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:860px; margin:0 auto; padding:24px 18px 40px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--mut); font-size:14px; margin:0 0 18px; line-height:1.5; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px;
+          padding:18px; margin-bottom:16px; }
+  .row { display:grid; grid-template-columns:170px 1fr 64px; gap:12px;
+         align-items:center; margin:12px 0; }
+  label { font-size:14px; }
+  label small { display:block; color:var(--mut); font-size:12px; }
+  input[type=range] { width:100%; accent-color:var(--acc); }
+  .val { text-align:right; font-weight:700; font-variant-numeric:tabular-nums; }
+  .seg { display:flex; gap:8px; }
+  .seg button { flex:1; padding:8px 0; border-radius:8px; border:1px solid #334155;
+    background:#1e293b; color:var(--txt); font-size:14px; cursor:pointer; }
+  .seg button.on { background:var(--acc); color:#082f49; border-color:var(--acc); font-weight:700; }
+  .out { text-align:center; padding:8px 0 4px; }
+  .pct { font-size:52px; font-weight:800; line-height:1; color:var(--good); }
+  .bar { height:14px; border-radius:7px; background:#1e293b; overflow:hidden; margin:14px 0 6px; }
+  .bar > div { height:100%; background:linear-gradient(90deg,var(--acc),var(--good));
+    width:0%; transition:width .15s ease; }
+  .verdict { color:var(--mut); font-size:14px; }
+  .hidden { display:grid; grid-template-columns:repeat(7,1fr); gap:8px; margin-top:10px; }
+  .hnode { text-align:center; font-size:12px; color:var(--mut); }
+  .hnode .hb { height:8px; border-radius:4px; background:#1e293b; overflow:hidden; margin-top:4px; }
+  .hnode .hb > div { height:100%; background:var(--acc); width:0%; }
+  .note { color:var(--mut); font-size:13px; line-height:1.55; }
+  .note b { color:var(--warn); }
+  code { color:var(--acc); }
+  .preset { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .preset button { padding:8px 14px; border-radius:8px; border:1px solid #334155;
+    background:#1e293b; color:var(--txt); cursor:pointer; font-size:14px; }
+  .preset button:hover { border-color:var(--acc); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Admission Chance Explorer</h1>
+  <p class="sub">A 7 → 7 → 1 ANN like the one in Day 13: 7 applicant features in, one hidden
+  layer of 7 ReLU nodes, one linear output node giving the Chance of Admit.
+  Move the sliders and watch the prediction change.</p>
+
+  <div class="preset">
+    <button data-preset="strong">Strong applicant</button>
+    <button data-preset="average">Average applicant</button>
+    <button data-preset="weak">Weak applicant</button>
+  </div>
+
+  <div class="card" id="inputs"></div>
+
+  <div class="card">
+    <div class="out">
+      <div class="pct" id="pct">—</div>
+      <div class="bar"><div id="barfill"></div></div>
+      <div class="verdict" id="verdict"></div>
+    </div>
+    <div class="hidden" id="hidden"></div>
+  </div>
+
+  <p class="note"><b>Illustrative model.</b> This demo runs a small 7 → 7 → 1 network with
+  fixed example weights in your browser — it is <b>not</b> the network trained in the
+  video. Its structure matches the video exactly (<code>Dense(7, relu)</code> then
+  <code>Dense(1, linear)</code>, 64 parameters), and inputs are MinMax-scaled to 0–1
+  first, as in the video. GRE is scaled by its maximum of 340 and TOEFL by its
+  maximum of 120; the other features use the demo's own 0–1 scales.</p>
+</div>
+
+<script>
+"use strict";
+
+// ---- features: [label, sub, min, max, step, default] ----
+var FEATURES = [
+  ["GRE Score", "max 340", 260, 340, 1, 320],
+  ["TOEFL Score", "max 120", 90, 120, 1, 110],
+  ["University Rating", "1 – 5", 1, 5, 1, 4],
+  ["SOP", "statement of purpose, 1 – 5", 1, 5, 0.5, 4],
+  ["LOR", "recommendation, 1 – 5", 1, 5, 0.5, 4],
+  ["CGPA", "out of 10", 6, 10, 0.1, 8.5],
+  ["Research", "0 = no, 1 = yes", 0, 1, 1, 1]
+];
+
+// ---- fixed example weights for the illustrative 7 -> 7 -> 1 network ----
+// W1[j][i]: hidden node j leans mostly on feature j, a little on the rest.
+// b1[j] = -0.25 so a node only fires when its inputs are reasonably strong.
+var W1 = [];
+for (var j = 0; j < 7; j++) {
+  var row = [];
+  for (var i = 0; i < 7; i++) row.push(i === j ? 0.85 : 0.10);
+  W1.push(row);
+}
+var B1 = [-0.25, -0.25, -0.25, -0.25, -0.25, -0.25, -0.25];
+// Output: average of the hidden activations, scaled into the 0-1 chance range.
+// Calibrated so a strong profile scores ~82%, average ~37%, weak ~14%.
+var W2 = [0.10, 0.10, 0.10, 0.10, 0.10, 0.10, 0.10];
+var B2 = 0.05;
+
+function relu(v) { return v > 0 ? v : 0; }
+function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// MinMax-scale each raw slider value into [0, 1] using the feature's range.
+function scaleInputs(raw) {
+  var x = [];
+  for (var i = 0; i < 7; i++) {
+    x.push((raw[i] - FEATURES[i][2]) / (FEATURES[i][3] - FEATURES[i][2]));
+  }
+  return x;
+}
+
+// Forward pass through the 7 -> 7 -> 1 network. Returns {hidden, y}.
+function forward(raw) {
+  var x = scaleInputs(raw);
+  var h = [];
+  for (var j2 = 0; j2 < 7; j2++) {
+    var s = B1[j2];
+    for (var i2 = 0; i2 < 7; i2++) s += W1[j2][i2] * x[i2];
+    h.push(relu(s));
+  }
+  var y = B2;
+  for (var j3 = 0; j3 < 7; j3++) y += W2[j3] * h[j3];
+  return { hidden: h, y: clamp(y, 0, 1) };
+}
+
+// ---- build the UI ----
+var inputsEl = document.getElementById("inputs");
+var sliders = [];
+FEATURES.forEach(function (f, idx) {
+  var row = document.createElement("div");
+  row.className = "row";
+  var lab = document.createElement("label");
+  lab.innerHTML = f[0] + "<small>" + f[1] + "</small>";
+  row.appendChild(lab);
+  var sl = document.createElement("input");
+  sl.type = "range"; sl.min = f[2]; sl.max = f[3]; sl.step = f[4]; sl.value = f[5];
+  sl.setAttribute("aria-label", f[0]);
+  sl.addEventListener("input", update);
+  row.appendChild(sl);
+  var val = document.createElement("div");
+  val.className = "val";
+  row.appendChild(val);
+  inputsEl.appendChild(row);
+  sliders.push({ el: sl, val: val, f: f });
+});
+
+var hiddenEl = document.getElementById("hidden");
+var hBars = [];
+for (var k = 0; k < 7; k++) {
+  var cell = document.createElement("div");
+  cell.className = "hnode";
+  cell.innerHTML = "h" + (k + 1) + '<div class="hb"><div></div></div>';
+  hiddenEl.appendChild(cell);
+  hBars.push(cell.querySelector(".hb > div"));
+}
+
+function update() {
+  var raw = sliders.map(function (s) { return parseFloat(s.el.value); });
+  sliders.forEach(function (s, i) {
+    s.val.textContent = (s.f[4] < 1) ? raw[i].toFixed(1) : raw[i];
+  });
+  var res = forward(raw);
+  var pct = Math.round(res.y * 100);
+  document.getElementById("pct").textContent = pct + "%";
+  document.getElementById("barfill").style.width = pct + "%";
+  document.getElementById("verdict").textContent =
+    pct >= 80 ? "Very strong profile — high chance of admission." :
+    pct >= 60 ? "Solid profile — a good chance of admission." :
+    pct >= 40 ? "Borderline profile — strengthening GRE or CGPA would help most." :
+                "Weak profile — the network predicts a low chance of admission.";
+  res.hidden.forEach(function (v, i) {
+    hBars[i].style.width = Math.round(clamp(v, 0, 1.2) / 1.2 * 100) + "%";
+  });
+}
+
+var PRESETS = {
+  strong:  [337, 118, 5, 4.5, 4.5, 9.5, 1],
+  average: [310, 105, 3, 3.5, 3.5, 8.0, 0],
+  weak:    [290, 95, 2, 2.5, 2.5, 7.0, 0]
+};
+document.querySelectorAll("[data-preset]").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    var p = PRESETS[btn.getAttribute("data-preset")];
+    sliders.forEach(function (s, i) { s.el.value = p[i]; });
+    update();
+  });
+});
+
+update();
+</script>
+</body>
+</html>

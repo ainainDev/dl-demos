@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Masked Attention Explorer — Day 81</title>
+<style>
+  body{background:#0f172a;color:#e2e8f0;font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;padding:20px}
+  h1{font-size:20px;margin:0 0 6px} p{line-height:1.5} .sub{color:#94a3b8;font-size:14px}
+  .card{background:#0b1220;border:1px solid #1e293b;border-radius:10px;padding:16px;margin:14px 0}
+  button{background:#0b1220;color:#e2e8f0;border:1px solid #38bdf8;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.on{background:#38bdf8;color:#0f172a;font-weight:700}
+  button.leak.on{background:#f43f5e;border-color:#f43f5e;color:#fff}
+  table{border-collapse:collapse;width:100%;margin-top:10px} th,td{border:1px solid #1e293b;padding:7px;text-align:center;font-size:14px}
+  th{background:#0f172a;color:#38bdf8} td:first-child{text-align:left;font-weight:700}
+  .good{color:#4ade80} .warn{color:#fbbf24} .bad{color:#f43f5e} code{color:#38bdf8}
+  .cell0{color:#4ade80;font-weight:700} .cellLeak{background:#2a0a12;color:#f43f5e;font-weight:700}
+  .bar{height:14px;background:#38bdf8;border-radius:4px;min-width:0}
+  .barLeak{background:#f43f5e}
+</style>
+</head>
+<body>
+<h1>🤖 Masked Attention Explorer (Day 81)</h1>
+<p class="sub">Toggle the mask and watch the softmax weights for a 5-token sequence.
+With the mask <b>on</b>, every future-token weight is exactly <b>0</b> — parallel training with no leakage.
+With the mask <b>off</b>, early positions attend to future tokens — that is data leakage.
+All scores are <b>illustrative toy values</b>, not trained representations.</p>
+
+<div class="card">
+  <b>Mask:</b>
+  <button id="maskOn" class="on" onclick="setMask(true)">ON — masked (correct)</button>
+  <button id="maskOff" class="leak" onclick="setMask(false)">OFF — plain attention (leaks)</button>
+  &nbsp;&nbsp;<button onclick="render()">↺ Recompute</button>
+  <p id="verdict" style="margin:12px 0 0"></p>
+</div>
+
+<div class="card">
+  <b>Attention weights</b> <span class="sub">(rows = query position i, columns = key position j; each row sums to 1)</span>
+  <div id="weightsTable"></div>
+  <p class="sub" id="checkLine"></p>
+</div>
+
+<div class="card">
+  <b>Pick a query position</b> <span class="sub">— see exactly which tokens it can use:</span>
+  <div id="posBtns" style="margin:10px 0"></div>
+  <div id="posDetail"></div>
+</div>
+
+<div class="card">
+  <b>Why this matters</b>
+  <p>At inference the decoder is autoregressive: the next input is its own previous prediction, so future
+  tokens do not exist yet. Teacher forcing makes every training input known in advance, so training
+  <i>could</i> run in parallel — but plain self-attention would let early tokens read future value vectors.
+  Adding <code>−∞</code> above the diagonal before softmax forces those weights to exactly 0
+  (softmax(−∞) = 0), so training is parallel <i>and</i> leak-free. Autoregressive training instead would
+  need about <b>301 decoder passes for one 300-word example</b> — masking avoids that cost.</p>
+</div>
+
+<script id="core">
+// ---- toy scaled scores (illustrative, same matrix as the figure) ----
+var tokens = ["t1","t2","t3","t4","t5"];
+var scores = [
+ [ 1.2, 0.3, -0.5, 0.8, -0.2],
+ [ 0.4, 1.5,  0.6, -0.3, 0.9],
+ [-0.6, 0.2,  1.8,  0.5, 0.1],
+ [ 0.7,-0.4,  0.3,  1.4, 0.6],
+ [ 0.1, 0.8, -0.2,  0.4, 1.6]
+];
+function softmaxRow(row){
+  var m = -Infinity;
+  for (var k=0;k<row.length;k++) if (isFinite(row[k]) && row[k]>m) m=row[k];
+  var e = row.map(function(x){ return isFinite(x) ? Math.exp(x-m) : 0; });
+  var s = e.reduce(function(a,b){return a+b;},0);
+  return e.map(function(v){ return s>0 ? v/s : 0; });
+}
+function computeWeights(useMask){
+  return scores.map(function(row,i){
+    var r = row.map(function(v,j){ return (useMask && j>i) ? -Infinity : v; });
+    return softmaxRow(r);
+  });
+}
+</script>
+
+<script>
+// ---- UI ----
+var useMask = true, selPos = 2; // default: t3 (index 2)
+function setMask(m){
+  useMask = m;
+  document.getElementById("maskOn").className = m ? "on" : "";
+  document.getElementById("maskOff").className = "leak" + (m ? "" : " on");
+  render();
+}
+function setPos(p){ selPos = p; render(); }
+function render(){
+  var W = computeWeights(useMask);
+  // verdict
+  var maxFuture = 0;
+  for (var i=0;i<5;i++) for (var j=i+1;j<5;j++) if (W[i][j]>maxFuture) maxFuture=W[i][j];
+  document.getElementById("verdict").innerHTML = useMask
+    ? "<span class='good'><b>Mask ON:</b> max future weight = "+maxFuture.toFixed(6)+" — leak-free. Every token attends only to itself and earlier tokens.</span>"
+    : "<span class='bad'><b>Mask OFF:</b> max future weight = "+maxFuture.toFixed(3)+" — LEAKAGE. Early tokens are reading future tokens that cannot exist at inference.</span>";
+  // weights table
+  var h = "<table><thead><tr><th>Query ↓ / Key →</th>" + tokens.map(function(t){return "<th>"+t+"</th>";}).join("") + "<th>Row sum</th></tr></thead><tbody>";
+  W.forEach(function(row,i){
+    var s = row.reduce(function(a,b){return a+b;},0);
+    h += "<tr><td>"+tokens[i]+"</td>";
+    row.forEach(function(v,j){
+      var cls = "";
+      if (j>i) cls = useMask ? "cell0" : "cellLeak";
+      h += "<td class='"+cls+"'>"+v.toFixed(2)+"</td>";
+    });
+    h += "<td class='good'>"+s.toFixed(6)+"</td></tr>";
+  });
+  h += "</tbody></table>";
+  document.getElementById("weightsTable").innerHTML = h;
+  var allOne = W.every(function(r){ return Math.abs(r.reduce(function(a,b){return a+b;},0)-1) < 1e-9; });
+  document.getElementById("checkLine").innerHTML = "Check: every row sums to 1 — <b class='"+(allOne?"good":"bad")+"'>"+(allOne?"PASS":"FAIL")+"</b>"
+    + (useMask ? " · every masked (future) entry is exactly 0 — <b class='good'>"+(maxFuture===0?"PASS":"FAIL")+"</b>" : " · future entries are non-zero — leakage visible in red.");
+  // position buttons
+  var bh = "";
+  for (var p=0;p<5;p++) bh += "<button class='"+(p===selPos?"on":"")+"' onclick='setPos("+p+")'>"+tokens[p]+"</button> ";
+  document.getElementById("posBtns").innerHTML = bh;
+  // position detail with bars
+  var row = W[selPos];
+  var d = "<p><b>"+tokens[selPos]+"</b> (position "+(selPos+1)+" of 5) builds its contextual embedding <code>z = Σ w·v</code> from:</p><table><thead><tr><th>Key token</th><th>Weight</th><th style='width:45%'></th><th>Allowed?</th></tr></thead><tbody>";
+  row.forEach(function(v,j){
+    var future = j > selPos;
+    var allowed = future ? (useMask ? "<span class='good'>blocked by mask (0)</span>" : "<span class='bad'>FUTURE — leaks!</span>") : "<span class='good'>yes (j ≤ i)</span>";
+    d += "<tr><td>"+tokens[j]+"</td><td>"+v.toFixed(4)+"</td><td><div class='bar"+(future && !useMask ? " barLeak" : "")+"' style='width:"+Math.round(v*100)+"%'></div></td><td>"+allowed+"</td></tr>";
+  });
+  d += "</tbody></table>";
+  document.getElementById("posDetail").innerHTML = d;
+}
+render();
+</script>
+</body>
+</html>

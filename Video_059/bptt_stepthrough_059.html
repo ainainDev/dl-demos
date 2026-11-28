@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 59 — BPTT Step-Through (Backpropagation Through Time)</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --txt:#e2e8f0; --mut:#94a3b8; --acc:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font-family: system-ui, sans-serif; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--mut); font-size:13px; margin-bottom:14px; }
+  .card { background:var(--panel); border:1px solid #334155; border-radius:12px; padding:14px; margin-bottom:14px; }
+  button { background:#1e293b; color:var(--txt); border:1px solid var(--acc); border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; margin-right:8px; }
+  button:disabled { opacity:.4; cursor:default; }
+  button:hover:not(:disabled) { background:#0c4a6e; }
+  .chain { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .cell { border:2px solid #334155; border-radius:10px; padding:8px 10px; min-width:118px; text-align:center; background:#111c30; }
+  .cell.active { border-color:var(--acc); box-shadow:0 0 10px rgba(56,189,248,.45); }
+  .cell.done { border-color:var(--good); }
+  .cell .t { font-weight:700; font-size:13px; }
+  .cell .v { font-size:12px; color:var(--mut); font-variant-numeric: tabular-nums; }
+  .arrow { color:var(--mut); font-size:18px; }
+  .grad { font-variant-numeric: tabular-nums; font-size:13px; }
+  .term { border-left:3px solid #334155; padding:4px 10px; margin:4px 0; color:var(--mut); font-size:13px; }
+  .term.shown { border-left-color:var(--warn); color:var(--txt); }
+  .sum { font-weight:700; margin-top:8px; font-size:14px; }
+  input[type=range] { width:220px; vertical-align:middle; }
+  .big { font-size:22px; font-weight:800; color:var(--warn); }
+  .note { color:var(--mut); font-size:12px; }
+  .stage { font-weight:700; color:var(--acc); margin-bottom:8px; }
+</style>
+</head>
+<body>
+<h1>Day 59 — Backpropagation Through Time: step through it</h1>
+<div class="sub">Toy setup from the video: 3-word vocabulary (one-hot length 3), 3 hidden units, 1 sigmoid output, W<sub>xh</sub> 3×3, W<sub>hh</sub> 3×3, biases ignored. The weights below are <b>illustrative</b> — the video gives no numeric weight values.</div>
+
+<div class="card">
+  <div class="stage" id="stageLabel">Ready. Press “Step forward”.</div>
+  <div class="chain" id="chain"></div>
+  <div style="margin-top:12px">
+    <button id="fwdBtn">Step forward →</button>
+    <button id="bwdBtn" disabled>← Step backward</button>
+    <button id="resetBtn">Reset</button>
+  </div>
+</div>
+
+<div class="card">
+  <div><b>Sequence length T:</b> <input type="range" id="tSlider" min="1" max="10" step="1" value="3"> <span class="big" id="tVal">T = 3</span></div>
+  <div class="note">Term count in each shared-matrix gradient = T. The video's reviews have 3 words → 3 terms. A 10-word review → 10 terms. (Words cycle through the 3-word vocabulary when T &gt; 3.) Changing T resets the walkthrough.</div>
+</div>
+
+<div class="card grad">
+  <div class="stage">Backward pass — three derivatives</div>
+  <div id="whyBox">∂L/∂W<sub>hy</sub> (single chain): <span id="whyVal">—</span></div>
+  <div style="margin-top:10px">∂L/∂W<sub>xh</sub> = Σ<sub>t=1..T</sub> (∂L/∂o<sub>t</sub>)·(∂o<sub>t</sub>/∂W<sub>xh</sub>) — <span id="xhCount">0 of 3 terms</span></div>
+  <div id="xhTerms"></div>
+  <div class="sum" id="xhSum">Sum so far: —</div>
+  <div style="margin-top:10px">∂L/∂W<sub>hh</sub> = Σ<sub>t=1..T</sub> (∂L/∂o<sub>t</sub>)·(∂o<sub>t</sub>/∂W<sub>hh</sub>) — <span id="hhCount">0 of 3 terms</span></div>
+  <div id="hhTerms"></div>
+  <div class="sum" id="hhSum">Sum so far: —</div>
+  <div class="note" style="margin-top:10px">Gradient matrices are shown as flat lists of their entries (row-major). Each backward step reveals one more timestep term, walking t = T, T−1, …, 1 — backprop moves from the back towards the front.</div>
+</div>
+
+<script>
+/* MATH-START */
+// Illustrative weights (the video gives no numeric values). Shapes match the video:
+// input dim 3 (one-hot), hidden dim 3, output 1. Biases ignored.
+var Wxh = [[0.5,-0.2,0.1],[0.3,0.4,-0.3],[-0.1,0.2,0.6]];
+var Whh = [[0.2,0.1,0.0],[0.0,0.3,0.1],[0.1,0.0,0.2]];
+var Why = [0.7,-0.4,0.5]; // 1x3 row vector
+var Ytrue = 1; // positive review
+
+function sigmoid(z){ return 1/(1+Math.exp(-z)); }
+function matVec(M, v){ return M.map(function(row){ return row.reduce(function(s,w,i){ return s + w*v[i]; }, 0); }); }
+function vecAdd(a, b){ return a.map(function(x,i){ return x + b[i]; }); }
+function outer(a, b){ return a.map(function(x){ return b.map(function(y){ return x*y; }); }); }
+function matAdd(A, B){ return A.map(function(row,i){ return row.map(function(x,j){ return x + B[i][j]; }); }); }
+function zerosMat(r, c){ var M=[]; for(var i=0;i<r;i++){ M.push(new Array(c).fill(0)); } return M; }
+function wordAt(t){ var v=[0,0,0]; v[(t-1)%3]=1; return v; } // cycle 3-word vocab
+
+function forward(T){
+  var os=[[0,0,0]]; // o0 = zero state
+  for(var t=1;t<=T;t++){
+    var a=vecAdd(matVec(Wxh, wordAt(t)), matVec(Whh, os[t-1]));
+    os.push(a.map(Math.tanh));
+  }
+  var z=Why.reduce(function(s,w,i){ return s + w*os[T][i]; }, 0);
+  var yhat=sigmoid(z);
+  var loss=-(Ytrue*Math.log(yhat) + (1-Ytrue)*Math.log(1-yhat));
+  return { os:os, z:z, yhat:yhat, loss:loss };
+}
+
+function backward(T){
+  var f=forward(T), os=f.os;
+  var dz=f.yhat - Ytrue; // dL/dz for sigmoid + binary cross-entropy
+  var dWhy=os[T].map(function(o){ return dz*o; }); // single chain: dL/dyhat * dyhat/dWhy
+  var dO=Why.map(function(w){ return dz*w; }); // gradient arriving at o_T
+  var termsXh=[], termsHh=[]; // indexed by t-1
+  for(var t=T;t>=1;t--){
+    var da=dO.map(function(g,i){ return g*(1 - os[t][i]*os[t][i]); }); // through tanh
+    termsXh[t-1]=outer(da, wordAt(t));
+    termsHh[t-1]=outer(da, os[t-1]);
+    // propagate to o_{t-1}: Whh^T * da
+    dO=[0,1,2].map(function(j){ return Whh[0][j]*da[0] + Whh[1][j]*da[1] + Whh[2][j]*da[2]; });
+  }
+  var sumXh=zerosMat(3,3), sumHh=zerosMat(3,3);
+  for(var k=0;k<T;k++){ sumXh=matAdd(sumXh, termsXh[k]); sumHh=matAdd(sumHh, termsHh[k]); }
+  return { dWhy:dWhy, termsXh:termsXh, termsHh:termsHh, sumXh:sumXh, sumHh:sumHh, fwd:f };
+}
+/* MATH-END */
+
+// ---------- UI ----------
+var T=3, fwdStep=0, bwdStep=0, cache=null;
+function fmt(v){ return v.toFixed(3); }
+function flat(M){ return M.map(function(r){ return r.map(fmt).join(", "); }).join(" | "); }
+function flatV(v){ return v.map(fmt).join(", "); }
+
+function render(){
+  cache=backward(T);
+  var f=cache.fwd;
+  var chain=document.getElementById("chain");
+  chain.innerHTML="";
+  for(var t=1;t<=T;t++){
+    var d=document.createElement("div");
+    d.className="cell" + (t===fwdStep ? " active" : (t<fwdStep ? " done" : ""));
+    var ov = t<=fwdStep ? "["+flatV(f.os[t])+"]" : "o"+t+" = ?";
+    d.innerHTML='<div class="t">t = '+t+' · x<sub>1'+t+'</sub> = ['+wordAt(t).join(",")+']</div><div class="v">o<sub>'+t+'</sub> = '+ov+'</div>';
+    chain.appendChild(d);
+    if(t<T){ var ar=document.createElement("span"); ar.className="arrow"; ar.textContent="→"; chain.appendChild(ar); }
+  }
+  var out=document.createElement("div");
+  out.className="cell" + (fwdStep===T ? " active" : "");
+  out.innerHTML='<div class="t">ŷ, L</div><div class="v">'+(fwdStep===T ? "ŷ = "+fmt(f.yhat)+"<br>L = "+fmt(f.loss) : "after t = "+T)+'</div>';
+  chain.appendChild(out);
+
+  document.getElementById("whyVal").textContent = bwdStep>0 ? "["+flatV(cache.dWhy)+"]  (one chain — no sum)" : "—";
+  var shownXh=[], shownHh=[];
+  for(var s=0;s<bwdStep;s++){ var tt=T-s; shownXh.push(cache.termsXh[tt-1]); shownHh.push(cache.termsHh[tt-1]); }
+  function termsHtml(terms, shown){
+    var h="";
+    for(var i=0;i<T;i++){
+      var tt2=i+1, isShown=shown.indexOf(terms[i])>=0;
+      h+='<div class="term'+(isShown?" shown":"")+'">term t='+tt2+': '+(isShown ? "["+flat(terms[i])+"]" : "(not reached yet)")+'</div>';
+    }
+    return h;
+  }
+  document.getElementById("xhTerms").innerHTML=termsHtml(cache.termsXh, shownXh);
+  document.getElementById("hhTerms").innerHTML=termsHtml(cache.termsHh, shownHh);
+  function partialSum(terms, shown){ var S=zerosMat(3,3); shown.forEach(function(m){ S=matAdd(S,m); }); return S; }
+  document.getElementById("xhSum").textContent = bwdStep>0 ? "Sum so far ("+bwdStep+" of "+T+" terms): ["+flat(partialSum(cache.termsXh, shownXh))+"]" : "Sum so far: —";
+  document.getElementById("hhSum").textContent = bwdStep>0 ? "Sum so far ("+bwdStep+" of "+T+" terms): ["+flat(partialSum(cache.termsHh, shownHh))+"]" : "Sum so far: —";
+  document.getElementById("xhCount").textContent=bwdStep+" of "+T+" terms";
+  document.getElementById("hhCount").textContent=bwdStep+" of "+T+" terms";
+  document.getElementById("fwdBtn").disabled = fwdStep>=T;
+  document.getElementById("bwdBtn").disabled = fwdStep<T || bwdStep>=T;
+  var lbl=document.getElementById("stageLabel");
+  if(fwdStep<T) lbl.textContent="Forward: step "+(fwdStep+1)+" of "+T+" — send word x1"+(fwdStep+1)+" with the previous hidden state.";
+  else if(bwdStep===0) lbl.textContent="Forward complete: ŷ = "+fmt(f.yhat)+", L = "+fmt(f.loss)+". Now step backward.";
+  else if(bwdStep<T) lbl.textContent="Backward: term t = "+(T-bwdStep+1)+" added. "+bwdStep+" of "+T+" terms collected per shared matrix.";
+  else lbl.textContent="Backward complete: all "+T+" terms summed. Apply W ← W − η·∂L/∂W to each matrix, then take the next review.";
+}
+
+document.getElementById("fwdBtn").addEventListener("click", function(){ if(fwdStep<T){ fwdStep++; render(); } });
+document.getElementById("bwdBtn").addEventListener("click", function(){ if(fwdStep===T && bwdStep<T){ bwdStep++; render(); } });
+document.getElementById("resetBtn").addEventListener("click", function(){ fwdStep=0; bwdStep=0; render(); });
+document.getElementById("tSlider").addEventListener("input", function(e){
+  T=parseInt(e.target.value,10);
+  document.getElementById("tVal").textContent="T = "+T;
+  fwdStep=0; bwdStep=0; render();
+});
+render();
+</script>
+</body>
+</html>

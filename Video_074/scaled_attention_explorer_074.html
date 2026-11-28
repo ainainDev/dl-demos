@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 74 — Scaled Dot-Product Attention Explorer</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --muted:#94a3b8; --border:#334155; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:20px; background:var(--bg); color:var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; margin: 0 0 6px; }
+  p.sub { color: var(--muted); margin: 0 0 18px; line-height: 1.5; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 18px; }
+  .ctrl { flex: 1 1 300px; }
+  label { display: block; font-weight: 600; margin-bottom: 6px; }
+  input[type=range] { width: 100%; }
+  .val { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .barwrap { margin: 12px 0 4px; }
+  .barlabel { display: flex; justify-content: space-between; font-size: 0.92rem; margin-bottom: 4px; }
+  .bar { height: 22px; background: #1e293b; border-radius: 6px; overflow: hidden; }
+  .fill { height: 100%; transition: width 0.15s ease; }
+  .fill.un { background: var(--bad); }
+  .fill.sc { background: var(--good); }
+  table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+  th, td { border: 1px solid var(--border); padding: 7px 9px; text-align: left; }
+  th { background: #111c33; }
+  .formula { font-family: ui-monospace, Consolas, monospace; background:#111c33; border:1px solid var(--border); border-radius:8px; padding:10px 12px; overflow-x:auto; }
+  .note { color: var(--muted); font-size: 0.9rem; line-height: 1.55; }
+  .verdict { font-weight: 700; }
+  .verdict.bad { color: var(--bad); } .verdict.good { color: var(--good); } .verdict.warn { color: var(--warn); }
+  button { background: var(--accent); color:#082f49; border:0; border-radius:8px; padding:8px 14px; font-weight:700; cursor:pointer; margin-right:8px; }
+  button.alt { background:#1e293b; color: var(--text); border:1px solid var(--border); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 Day 74 — Scaled Dot-Product Attention Explorer</h1>
+  <p class="sub">Why do we divide the scores <em>QK<sup>T</sup></em> by √<em>d<sub>k</sub></em>? Drag the sliders: a large raw score gap saturates softmax without scaling, while dividing by √<em>d<sub>k</sub></em> keeps the probabilities usable. All numbers are illustrative two-way softmax arithmetic, not trained-model outputs.</p>
+
+  <div class="card">
+    <div class="row">
+      <div class="ctrl">
+        <label for="dk">Dimension d<sub>k</sub>: <span class="val" id="dkVal">64</span></label>
+        <input type="range" id="dk" min="1" max="512" step="1" value="64">
+        <div class="note">Toy example in the video: d<sub>k</sub> = 3. Common in practice: 64 or 512.</div>
+      </div>
+      <div class="ctrl">
+        <label for="gap">Raw score gap (top score − second score): <span class="val" id="gapVal">9.0</span></label>
+        <input type="range" id="gap" min="0" max="15" step="0.1" value="9">
+        <div class="note">The video's high-variance example is 1 vs 10 — a gap of 9.</div>
+      </div>
+    </div>
+    <p>
+      <button type="button" id="presetVideo">Video example: 1 vs 10, d<sub>k</sub>=64</button>
+      <button type="button" class="alt" id="presetBalanced">Balanced: gap 1, d<sub>k</sub>=3</button>
+      <button type="button" class="alt" id="presetBig">Big model: gap 9, d<sub>k</sub>=512</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <div class="barwrap">
+      <div class="barlabel"><span>Unscaled — largest softmax probability</span><span class="val" id="pUnVal">–</span></div>
+      <div class="bar"><div class="fill un" id="pUnBar" style="width:0%"></div></div>
+    </div>
+    <div class="barwrap">
+      <div class="barlabel"><span>Scaled (÷ √d<sub>k</sub>) — largest softmax probability</span><span class="val" id="pScVal">–</span></div>
+      <div class="bar"><div class="fill sc" id="pScBar" style="width:0%"></div></div>
+    </div>
+    <p id="verdict" class="verdict">–</p>
+  </div>
+
+  <div class="card">
+    <table>
+      <tr><th>Quantity</th><th>Unscaled</th><th>Scaled (÷ √d<sub>k</sub>)</th></tr>
+      <tr><td>Effective gap seen by softmax</td><td id="tGapUn">–</td><td id="tGapSc">–</td></tr>
+      <tr><td>Largest probability p</td><td id="tPUn">–</td><td id="tPSc">–</td></tr>
+      <tr><td>Smallest probability 1 − p</td><td id="tQUn">–</td><td id="tQSc">–</td></tr>
+      <tr><td>Gradient proxy p·(1 − p)</td><td id="tGUn">–</td><td id="tGSc">–</td></tr>
+      <tr><td>Dot-product variance (illustrative, Var(X<sub>1</sub>)=1)</td><td id="tVUn">–</td><td id="tVSc">–</td></tr>
+    </table>
+    <p class="formula">Attention(Q,K,V) = softmax( QK<sup>T</sup> / √d<sub>k</sub> ) · V&nbsp;&nbsp;·&nbsp;&nbsp;Var(Y) = c²·Var(X) for Y = cX, with c = 1/√d</p>
+    <p class="note">How to read this: softmax only cares about <strong>gaps</strong> between scores, so dividing every score by √d<sub>k</sub> divides every gap by √d<sub>k</sub> too. When p is crushed near 1, the gradient proxy p·(1−p) collapses towards 0 — the small entries stop learning. Scaling holds the variance (and therefore typical gaps) constant as d<sub>k</sub> grows, so p stays in a range where gradients stay alive. Try d<sub>k</sub> = 3 with a small gap: both bars agree — that is why the unscaled formula looked harmless at toy sizes.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+function pmax(gap) { return 1 / (1 + Math.exp(-gap)); }
+function fmt(x, d) { return Number(x).toFixed(d === undefined ? 4 : d); }
+
+var dkEl = document.getElementById("dk");
+var gapEl = document.getElementById("gap");
+
+function render() {
+  var dk = parseFloat(dkEl.value);
+  var gap = parseFloat(gapEl.value);
+  var root = Math.sqrt(dk);
+  var gapSc = gap / root;
+  var pUn = pmax(gap);
+  var pSc = pmax(gapSc);
+
+  document.getElementById("dkVal").textContent = String(dk);
+  document.getElementById("gapVal").textContent = fmt(gap, 1);
+  document.getElementById("pUnVal").textContent = fmt(pUn, 4);
+  document.getElementById("pScVal").textContent = fmt(pSc, 4);
+  document.getElementById("pUnBar").style.width = (pUn * 100).toFixed(1) + "%";
+  document.getElementById("pScBar").style.width = (pSc * 100).toFixed(1) + "%";
+
+  document.getElementById("tGapUn").textContent = fmt(gap, 3);
+  document.getElementById("tGapSc").textContent = fmt(gapSc, 3) + "  (gap ÷ " + fmt(root, 2) + ")";
+  document.getElementById("tPUn").textContent = fmt(pUn, 4);
+  document.getElementById("tPSc").textContent = fmt(pSc, 4);
+  document.getElementById("tQUn").textContent = fmt(1 - pUn, 4);
+  document.getElementById("tQSc").textContent = fmt(1 - pSc, 4);
+  document.getElementById("tGUn").textContent = fmt(pUn * (1 - pUn), 4);
+  document.getElementById("tGSc").textContent = fmt(pSc * (1 - pSc), 4);
+  document.getElementById("tVUn").textContent = fmt(dk, 0) + "  (grows with d_k)";
+  document.getElementById("tVSc").textContent = "1  (constant)";
+
+  var v = document.getElementById("verdict");
+  if (pUn > 0.99 && pSc <= 0.99) {
+    v.className = "verdict bad";
+    v.textContent = "Unscaled softmax is saturated (p ≈ " + fmt(pUn, 4) + ") — gradients vanish. Scaling rescues it (p ≈ " + fmt(pSc, 4) + ").";
+  } else if (pUn > 0.99 && pSc > 0.99) {
+    v.className = "verdict warn";
+    v.textContent = "Both are saturated at this extreme gap — even scaling cannot fix a gap this large. Real dot products at this d_k would rarely be this extreme after scaling.";
+  } else if (Math.abs(pUn - pSc) < 0.02) {
+    v.className = "verdict good";
+    v.textContent = "Both agree here — small gap and/or small d_k is exactly the regime where the unscaled formula looked harmless.";
+  } else {
+    v.className = "verdict good";
+    v.textContent = "Scaling keeps p in a usable range (p ≈ " + fmt(pSc, 4) + ") while the unscaled version drifts towards saturation (p ≈ " + fmt(pUn, 4) + ").";
+  }
+}
+
+dkEl.addEventListener("input", render);
+gapEl.addEventListener("input", render);
+document.getElementById("presetVideo").addEventListener("click", function () { dkEl.value = "64"; gapEl.value = "9"; render(); });
+document.getElementById("presetBalanced").addEventListener("click", function () { dkEl.value = "3"; gapEl.value = "1"; render(); });
+document.getElementById("presetBig").addEventListener("click", function () { dkEl.value = "512"; gapEl.value = "9"; render(); });
+render();
+</script>
+</body>
+</html>

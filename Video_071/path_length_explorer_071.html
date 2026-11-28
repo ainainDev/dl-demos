@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 71 — Path-Length Explorer: RNN Chain vs Attention</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #0b1220; --text: #e2e8f0; --muted: #94a3b8;
+    --accent: #38bdf8; --good: #4ade80; --bad: #f43f5e; --warn: #fbbf24;
+    --border: #334155;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--text);
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 24px; line-height: 1.5; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+          padding: 20px; margin-bottom: 20px; }
+  .card h2 { margin: 0 0 12px; font-size: 1.1rem; }
+  .card p { line-height: 1.55; }
+  .muted { color: var(--muted); }
+  label.slider-label { display: block; font-weight: 600; margin-bottom: 8px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .counts { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0 4px; }
+  .count { flex: 1 1 240px; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .count .big { font-size: 1.6rem; font-weight: 700; }
+  .count.rnn .big { color: var(--bad); }
+  .count.attn .big { color: var(--good); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 6px; }
+  .chip { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 0.9rem; }
+  .chip.end { border-color: var(--warn); color: var(--warn); font-weight: 700; }
+  .chain { color: var(--bad); font-size: 0.95rem; margin: 8px 0 0; word-break: break-word; }
+  .direct { color: var(--good); font-size: 0.95rem; margin: 4px 0 0; }
+  .blocks { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0; }
+  .block { flex: 1 1 160px; border: 2px solid var(--border); border-radius: 10px;
+           padding: 14px 10px; text-align: center; font-weight: 700; opacity: 0.55; }
+  .block.active { border-color: var(--accent); color: var(--accent); opacity: 1; }
+  .block.done { border-color: var(--good); color: var(--good); opacity: 0.9; }
+  .arrow { align-self: center; color: var(--accent); font-weight: 700; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--accent);
+           border-radius: 8px; padding: 9px 18px; font-size: 0.95rem; cursor: pointer; }
+  button:hover:not(:disabled) { background: #12233d; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .note { border-left: 3px solid var(--warn); padding: 8px 12px; margin-top: 16px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 Day 71 — Path-Length Explorer: RNN Chain vs Attention</h1>
+  <p class="sub">Why did the Transformer replace recurrence? Drag the slider to change the sentence
+  length and watch how far information must travel between the first and last word in an RNN,
+  compared with the direct link attention gives between any two positions. Then step through the
+  four Transformer blocks in order.</p>
+
+  <div class="card">
+    <h2>1. How long is the path between the first and last word?</h2>
+    <label class="slider-label" for="len">Sentence length: <span id="lenVal">6</span> words</label>
+    <input type="range" id="len" min="2" max="14" step="1" value="6">
+    <div class="chips" id="chips"></div>
+    <p class="chain" id="chain"></p>
+    <p class="direct" id="direct"></p>
+    <div class="counts">
+      <div class="count rnn">
+        <div class="muted">RNN / LSTM — steps from first word to last word</div>
+        <div class="big" id="rnnSteps">5</div>
+        <div class="muted">Grows with the sentence: every word in between must be passed through, one step at a time.</div>
+      </div>
+      <div class="count attn">
+        <div class="muted">Attention — steps from first word to last word</div>
+        <div class="big" id="attnSteps">1</div>
+        <div class="muted">Stays short: every position can look directly at every other position, whatever the distance.</div>
+      </div>
+    </div>
+    <p class="note">This is the long-term dependency problem from the video: in a recurrent model the
+    signal from an early word weakens as it passes through many steps (linked to vanishing gradients),
+    and the step-by-step order also blocks parallel training. Attention removes the chain.</p>
+  </div>
+
+  <div class="card">
+    <h2>2. The Transformer as blocks — step through the flow</h2>
+    <div class="blocks" id="blocks"></div>
+    <p id="blockDesc"></p>
+    <div class="btns">
+      <button id="prevBtn" type="button">← Back</button>
+      <button id="nextBtn" type="button">Next →</button>
+      <button id="resetBtn" type="button">Reset</button>
+    </div>
+    <p class="muted" id="stepLabel"></p>
+    <p class="note">Blocks only, as in the video: what happens inside each block is taught in the
+    following parts of the series. Attention by itself carries no sense of order, so positional
+    information has to be supplied separately — previewed in this video, taught later.</p>
+  </div>
+
+  <p class="muted">Day 71 — Introduction to Transformers (Transformers Part 1). Next: Video 072 — What is Self Attention.</p>
+</div>
+
+<script>
+"use strict";
+
+// ---- Pure logic (numbers derived from the slider only) ----
+function clampLength(n) {
+  n = Math.round(Number(n));
+  if (!isFinite(n)) return 2;
+  if (n < 2) return 2;
+  if (n > 14) return 14;
+  return n;
+}
+function rnnSteps(n) { return clampLength(n) - 1; }   // pass through every word in between
+function attentionSteps() { return 1; }               // direct link between any two positions
+function wordLabels(n) {
+  var out = [];
+  for (var i = 1; i <= clampLength(n); i++) out.push("word " + i);
+  return out;
+}
+function chainText(n) { return wordLabels(n).join(" → "); }
+
+var BLOCKS = [
+  { name: "Embeddings", desc: "Step 1 of 4 — Embeddings: the input tokens become vectors the model can work with." },
+  { name: "Encoder stack", desc: "Step 2 of 4 — Encoder stack: the stacked encoder blocks process the input sequence." },
+  { name: "Decoder stack", desc: "Step 3 of 4 — Decoder stack: the stacked decoder blocks produce the output sequence." },
+  { name: "Output", desc: "Step 4 of 4 — Output: the final result, for example a translation." }
+];
+function clampStep(i) {
+  i = Math.round(Number(i));
+  if (!isFinite(i)) return 0;
+  if (i < 0) return 0;
+  if (i > BLOCKS.length - 1) return BLOCKS.length - 1;
+  return i;
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { clampLength: clampLength, rnnSteps: rnnSteps, attentionSteps: attentionSteps,
+                     wordLabels: wordLabels, chainText: chainText, BLOCKS: BLOCKS, clampStep: clampStep };
+}
+
+// ---- DOM wiring ----
+if (typeof document !== "undefined") {
+  var lenInput = document.getElementById("len");
+  var lenVal = document.getElementById("lenVal");
+  var chipsEl = document.getElementById("chips");
+  var chainEl = document.getElementById("chain");
+  var directEl = document.getElementById("direct");
+  var rnnEl = document.getElementById("rnnSteps");
+  var attnEl = document.getElementById("attnSteps");
+
+  function renderPath() {
+    var n = clampLength(lenInput.value);
+    lenVal.textContent = String(n);
+    rnnEl.textContent = String(rnnSteps(n));
+    attnEl.textContent = String(attentionSteps());
+    chipsEl.innerHTML = "";
+    wordLabels(n).forEach(function (lab, i) {
+      var s = document.createElement("span");
+      s.className = "chip" + ((i === 0 || i === n - 1) ? " end" : "");
+      s.textContent = lab;
+      chipsEl.appendChild(s);
+    });
+    chainEl.textContent = "RNN path: " + chainText(n);
+    directEl.textContent = "Attention path: word 1 ⤳ word " + n + " (direct link)";
+  }
+  lenInput.addEventListener("input", renderPath);
+  renderPath();
+
+  var blocksEl = document.getElementById("blocks");
+  var descEl = document.getElementById("blockDesc");
+  var stepLabel = document.getElementById("stepLabel");
+  var prevBtn = document.getElementById("prevBtn");
+  var nextBtn = document.getElementById("nextBtn");
+  var resetBtn = document.getElementById("resetBtn");
+  var step = 0;
+
+  function renderBlocks() {
+    blocksEl.innerHTML = "";
+    BLOCKS.forEach(function (b, i) {
+      var d = document.createElement("div");
+      d.className = "block" + (i === step ? " active" : (i < step ? " done" : ""));
+      d.textContent = b.name;
+      blocksEl.appendChild(d);
+      if (i < BLOCKS.length - 1) {
+        var a = document.createElement("span");
+        a.className = "arrow";
+        a.textContent = "→";
+        blocksEl.appendChild(a);
+      }
+    });
+    descEl.textContent = BLOCKS[step].desc;
+    stepLabel.textContent = "Block " + (step + 1) + " of " + BLOCKS.length + ": " + BLOCKS[step].name;
+    prevBtn.disabled = step === 0;
+    nextBtn.disabled = step === BLOCKS.length - 1;
+  }
+  prevBtn.addEventListener("click", function () { step = clampStep(step - 1); renderBlocks(); });
+  nextBtn.addEventListener("click", function () { step = clampStep(step + 1); renderBlocks(); });
+  resetBtn.addEventListener("click", function () { step = 0; renderBlocks(); });
+  renderBlocks();
+}
+</script>
+</body>
+</html>

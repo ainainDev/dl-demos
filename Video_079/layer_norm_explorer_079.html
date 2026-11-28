@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layer Norm vs Batch Norm Explorer — Day 79</title>
+<style>
+  body{background:#0f172a;color:#e2e8f0;font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;padding:20px}
+  h1{font-size:20px;margin:0 0 6px} p{line-height:1.5} .sub{color:#94a3b8;font-size:14px}
+  .card{background:#0b1220;border:1px solid #1e293b;border-radius:10px;padding:16px;margin:14px 0}
+  button{background:#0b1220;color:#e2e8f0;border:1px solid #38bdf8;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.on{background:#38bdf8;color:#0f172a;font-weight:700}
+  input[type=range]{width:180px;vertical-align:middle}
+  table{border-collapse:collapse;width:100%;margin-top:10px} th,td{border:1px solid #1e293b;padding:7px;text-align:center;font-size:14px}
+  th{background:#0f172a;color:#38bdf8} td.pad{color:#f43f5e;font-weight:700}
+  .good{color:#4ade80} .warn{color:#fbbf24} .bad{color:#f43f5e} code{color:#38bdf8}
+</style>
+</head>
+<body>
+<h1>🤖 Layer Norm vs Batch Norm Explorer (Day 79)</h1>
+<p class="sub">Same standardization idea, opposite direction. <b>Batch norm</b> computes statistics <b>down each column</b>
+(one feature across all tokens); <b>layer norm</b> computes them <b>across each row</b> (one token across its features).
+The last row is a <span class="bad">PAD token</span> (all zeros) — watch what it does to each mode.
+All numbers are <b>illustrative toy values</b>, not trained representations.</p>
+
+<div class="card">
+  <b>Mode:</b>
+  <button id="btnBN" class="on" onclick="setMode('bn')">Batch norm (down columns)</button>
+  <button id="btnLN" onclick="setMode('ln')">Layer norm (across rows)</button>
+  <span id="modeNote" style="margin-left:10px"></span>
+  <div style="margin-top:12px">
+    <label>γ (scale, init 1): <input type="range" id="gamma" min="0" max="2" step="0.1" value="1" oninput="render()"> <b id="gammaVal">1.0</b></label>
+    &nbsp;&nbsp;
+    <label>β (shift, init 0): <input type="range" id="beta" min="-1" max="1" step="0.1" value="0" oninput="render()"> <b id="betaVal">0.0</b></label>
+    <span class="sub">(single γ/β pair for this toy; the real layers learn one per neuron / per feature)</span>
+  </div>
+</div>
+
+<div class="card">
+  <div id="formula"></div>
+  <table><thead id="thead"></thead><tbody id="rows"></tbody></table>
+  <p id="stats"></p>
+  <p id="explain"></p>
+</div>
+
+<div class="card">
+  <b>Why layer norm in Transformers?</b>
+  <p>In batch-norm mode the PAD zeros enter every column's mean and standard deviation, so the statistics stop
+  representing the real tokens — the problem the video describes for padded sentence batches (e.g. 32 sentences,
+  longest 100 words, most around 30). In layer-norm mode each token is normalized from its own features only:
+  real tokens land at mean 0 / std 1, and the PAD row normalizes to zero without touching any other row.
+  That per-token isolation is why Transformers use layer normalization.</p>
+</div>
+
+<script>
+// === computation (pure functions; node-tested) ===
+// Illustrative toy matrix: 4 real tokens x 4 features + 1 PAD token (all zeros).
+var X = [[ 2.0,  0.5, -1.0,  1.5],
+         [ 1.0, -0.5,  0.0,  2.0],
+         [ 3.0,  1.5, -2.0,  0.5],
+         [ 0.5,  2.5,  1.0, -1.5],
+         [ 0.0,  0.0,  0.0,  0.0]]; // PAD token
+var EPS = 1e-5;
+
+function mean(xs){ return xs.reduce(function(a,b){return a+b;},0)/xs.length; }
+function std(xs){ var m=mean(xs); return Math.sqrt(xs.reduce(function(a,b){return a+(b-m)*(b-m);},0)/xs.length); }
+
+// Batch norm: per column (feature), statistics across all tokens (rows).
+function batchNorm(M){
+  var R=M.length, C=M[0].length, out=[], stats=[];
+  for(var r=0;r<R;r++){ out.push(new Array(C)); }
+  for(var c=0;c<C;c++){
+    var col=M.map(function(row){return row[c];});
+    var mu=mean(col), sd=std(col); stats.push({mu:mu, sd:sd});
+    for(var r2=0;r2<R;r2++){ out[r2][c]=(M[r2][c]-mu)/Math.sqrt(sd*sd+EPS); }
+  }
+  return {out:out, stats:stats};
+}
+
+// Layer norm: per row (token), statistics across its features (columns).
+function layerNorm(M){
+  var out=[], stats=[];
+  for(var r=0;r<M.length;r++){
+    var mu=mean(M[r]), sd=std(M[r]); stats.push({mu:mu, sd:sd});
+    out.push(M[r].map(function(v){ return (v-mu)/Math.sqrt(sd*sd+EPS); }));
+  }
+  return {out:out, stats:stats};
+}
+
+function applyGammaBeta(M, g, b){ return M.map(function(row){ return row.map(function(v){ return g*v+b; }); }); }
+
+// === DOM code below ===
+var mode = "bn";
+function fmt(v){ return v.toFixed(2); }
+
+function setMode(m){ mode=m;
+  document.getElementById("btnBN").className = m==="bn" ? "on" : "";
+  document.getElementById("btnLN").className = m==="ln" ? "on" : "";
+  document.getElementById("modeNote").textContent = m==="bn"
+    ? "Statistics: per feature, across all tokens (PAD included!)"
+    : "Statistics: per token, across its own features (PAD isolated)";
+  render();
+}
+
+function render(){
+  var g=parseFloat(document.getElementById("gamma").value);
+  var b=parseFloat(document.getElementById("beta").value);
+  document.getElementById("gammaVal").textContent=g.toFixed(1);
+  document.getElementById("betaVal").textContent=b.toFixed(1);
+  var res = mode==="bn" ? batchNorm(X) : layerNorm(X);
+  var Y = applyGammaBeta(res.out, g, b);
+  document.getElementById("formula").innerHTML = mode==="bn"
+    ? "<code>ẑ<sub>i</sub> = (z<sub>i</sub> − μ<sub>B</sub>) / σ<sub>B</sub></code> &nbsp;→&nbsp; <code>y<sub>i</sub> = γ·ẑ<sub>i</sub> + β</code> &nbsp;(μ<sub>B</sub>, σ<sub>B</sub> per feature, across tokens)"
+    : "<code>μ = (1/H) Σ x<sub>i</sub></code>, <code>σ = √((1/H) Σ (x<sub>i</sub>−μ)²)</code> &nbsp;→&nbsp; <code>y<sub>i</sub> = γ<sub>i</sub>·(x<sub>i</sub>−μ)/σ + β<sub>i</sub></code> &nbsp;(μ, σ per token, across features)";
+  var head="<tr><th>Token</th>";
+  for(var c=0;c<X[0].length;c++){ head+="<th>feat "+(c+1)+"</th>"; }
+  head+="<th>row mean / std<br>(after standardization)</th></tr>";
+  document.getElementById("thead").innerHTML=head;
+  var html="";
+  for(var r=0;r<X.length;r++){
+    var isPad = r===X.length-1;
+    html+="<tr><td"+(isPad?" class='pad'":"")+">"+(isPad?"PAD":"token "+(r+1))+"</td>";
+    for(var c2=0;c2<X[0].length;c2++){
+      html+="<td"+(isPad?" class='pad'":"")+">"+fmt(X[r][c2])+" → <b>"+fmt(Y[r][c2])+"</b></td>";
+    }
+    html+="<td>"+fmt(mean(res.out[r]))+" / "+fmt(std(res.out[r]))+"</td></tr>";
+  }
+  document.getElementById("rows").innerHTML=html;
+  var sTxt = res.stats.map(function(s,i){
+    return (mode==="bn" ? "feat "+(i+1) : (i===X.length-1 ? "PAD" : "token "+(i+1)))
+      + ": μ="+fmt(s.mu)+", σ="+fmt(s.sd);
+  }).join(" &nbsp;|&nbsp; ");
+  document.getElementById("stats").innerHTML="<b>Statistics used:</b> "+sTxt;
+  document.getElementById("explain").textContent = mode==="bn"
+    ? "Batch norm: the PAD zeros are inside every column's μ and σ, dragging them away from the real tokens' values — exactly the corruption the video warns about for padded batches. Column-wise the standardized values still average to 0, but the statistics no longer describe the real data."
+    : "Layer norm: every real token standardizes to row mean 0 / std 1 from its own features alone, and the PAD row stays at 0 (then γ·0+β). No other row's statistics change — padding cannot pollute the real tokens.";
+}
+setMode("bn");
+</script>
+</body>
+</html>

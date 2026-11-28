@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CNN vs ANN — Parameter Calculator (Day 46)</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f172a;color:#e2e8f0;padding:20px}
+  .wrap{max-width:880px;margin:0 auto}
+  h1{font-size:22px;margin:0 0 6px}
+  .sub{color:#94a3b8;font-size:14px;margin:0 0 18px}
+  .card{background:#0b1220;border:1px solid #1e293b;border-radius:12px;padding:16px;margin-bottom:14px}
+  .row{display:flex;align-items:center;gap:12px;margin:10px 0;flex-wrap:wrap}
+  label{flex:0 0 210px;font-size:14px}
+  input[type=range]{flex:1;min-width:160px;accent-color:#38bdf8}
+  .val{flex:0 0 90px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600;color:#38bdf8}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:640px){.grid{grid-template-columns:1fr}label{flex:0 0 100%}}
+  .panel{border-radius:10px;padding:14px;border:1px solid #1e293b;background:#0f172a}
+  .panel h2{font-size:15px;margin:0 0 8px}
+  .big{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}
+  .cnn .big{color:#4ade80}.ann .big{color:#f43f5e}
+  .formula{font-size:13px;color:#94a3b8;margin-top:6px;font-variant-numeric:tabular-nums}
+  .note{font-size:13px;color:#fbbf24;margin-top:8px}
+  .barwrap{margin-top:14px}
+  .bar{height:22px;border-radius:6px;margin:6px 0;min-width:2px}
+  .bar.cnnb{background:#4ade80}.bar.annb{background:#f43f5e}
+  .barlab{font-size:12px;color:#94a3b8}
+  button{background:#38bdf8;color:#0b1220;border:0;border-radius:8px;padding:9px 14px;font-weight:700;cursor:pointer}
+  .presets{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>CNN vs ANN — Parameter Calculator</h1>
+  <p class="sub">Day 46: Comparing CNN vs ANN. Drag the sliders — CNN parameters depend only on filter size, channels and number of filters, while ANN parameters grow with image size.</p>
+
+  <div class="card">
+    <div class="row"><label>Image size (square, H = W)</label><input id="img" type="range" min="28" max="1080" step="1" value="228"><span class="val" id="imgv">228</span></div>
+    <div class="row"><label>Input channels C</label><input id="ch" type="range" min="1" max="64" step="1" value="3"><span class="val" id="chv">3</span></div>
+    <div class="row"><label>Filter size f (f x f)</label><input id="f" type="range" min="1" max="11" step="2" value="3"><span class="val" id="fv">3</span></div>
+    <div class="row"><label>Number of filters K</label><input id="k" type="range" min="1" max="256" step="1" value="64"><span class="val" id="kv">64</span></div>
+    <div class="row"><label>ANN hidden units n</label><input id="n" type="range" min="1" max="1024" step="1" value="128"><span class="val" id="nv">128</span></div>
+    <div class="presets">
+      <button id="p1">Video example: 228x228x3, 64 filters 3x3</button>
+      <button id="p2">Same filters, 1080x1080 image</button>
+      <button id="p3">MNIST: 28x28x1</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="panel cnn">
+      <h2>CNN convolutional layer</h2>
+      <div class="big" id="cnnOut">1,792</div>
+      <div class="formula" id="cnnF">(f x f x C + 1) x K</div>
+      <div class="note">Does not change when you drag the image size.</div>
+    </div>
+    <div class="panel ann">
+      <h2>ANN first hidden layer</h2>
+      <div class="big" id="annOut">19,961,856</div>
+      <div class="formula" id="annF">H x W x C x n weights (+ n biases)</div>
+      <div class="formula" id="annIn"></div>
+      <div class="note">Grows with every pixel added — more cost, more overfitting.</div>
+    </div>
+  </div>
+
+  <div class="card barwrap">
+    <div class="barlab">CNN parameters (log scale)</div><div class="bar cnnb" id="cnnBar"></div>
+    <div class="barlab">ANN first-layer weights (log scale)</div><div class="bar annb" id="annBar"></div>
+    <div class="formula" id="ratio"></div>
+  </div>
+</div>
+<script>
+function fmt(x){return x.toLocaleString("en-US");}
+function get(id){return parseInt(document.getElementById(id).value,10);}
+function setVal(id,v){document.getElementById(id).value=v;}
+function update(){
+  var H=get("img"), C=get("ch"), f=get("f"), K=get("k"), n=get("n");
+  document.getElementById("imgv").textContent=H;
+  document.getElementById("chv").textContent=C;
+  document.getElementById("fv").textContent=f;
+  document.getElementById("kv").textContent=K;
+  document.getElementById("nv").textContent=n;
+  var perFilter=f*f*C+1;
+  var cnn=perFilter*K;
+  var inputs=H*H*C;
+  var annW=inputs*n;
+  document.getElementById("cnnOut").textContent=fmt(cnn);
+  document.getElementById("cnnF").textContent="("+f+" x "+f+" x "+C+" + 1) x "+K+" = "+perFilter+" x "+K+" = "+fmt(cnn)+" parameters";
+  document.getElementById("annOut").textContent=fmt(annW);
+  document.getElementById("annF").textContent=H+" x "+H+" x "+C+" x "+n+" = "+fmt(annW)+" weights (+ "+n+" biases = "+fmt(annW+n)+")";
+  document.getElementById("annIn").textContent="Flattened inputs: "+fmt(inputs);
+  var maxLog=Math.log10(Math.max(cnn,annW,10));
+  document.getElementById("cnnBar").style.width=Math.max(1,(Math.log10(Math.max(cnn,1))/maxLog)*100)+"%";
+  document.getElementById("annBar").style.width=Math.max(1,(Math.log10(Math.max(annW,1))/maxLog)*100)+"%";
+  document.getElementById("ratio").textContent="ANN first layer needs about "+fmt(Math.round(annW/Math.max(cnn,1)))+"x the CNN layer's parameters at these settings.";
+}
+["img","ch","f","k","n"].forEach(function(id){document.getElementById(id).addEventListener("input",update);});
+document.getElementById("p1").addEventListener("click",function(){setVal("img",228);setVal("ch",3);setVal("f",3);setVal("k",64);update();});
+document.getElementById("p2").addEventListener("click",function(){setVal("img",1080);setVal("ch",3);setVal("f",3);setVal("k",64);update();});
+document.getElementById("p3").addEventListener("click",function(){setVal("img",28);setVal("ch",1);setVal("f",3);setVal("k",32);update();});
+update();
+</script>
+</body>
+</html>

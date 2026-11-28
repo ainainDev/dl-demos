@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 37 — RMSProp Explorer: Forgetting Old Gradients</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #0b1220; --text: #e2e8f0; --muted: #94a3b8;
+    --accent: #38bdf8; --good: #4ade80; --bad: #f43f5e; --warn: #fbbf24;
+    --border: #334155;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.55;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 18px 48px; }
+  h1 { font-size: 1.55rem; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: 0.98rem; }
+  .rule {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 16px; margin-bottom: 18px; font-size: 1.0rem;
+  }
+  .rule code { color: var(--accent); font-size: 1.02rem; }
+  .controls {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; margin-bottom: 18px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .row:last-child { margin-bottom: 0; }
+  label { font-weight: 600; }
+  input[type="range"] { flex: 1 1 220px; accent-color: var(--accent); height: 28px; }
+  .lr-val { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent); min-width: 64px; }
+  button {
+    background: #1e293b; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 14px; font-size: 0.95rem; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #082f49; font-weight: 700; border-color: var(--accent); }
+  button.primary { background: var(--good); color: #052e16; font-weight: 700; border-color: var(--good); }
+  .preset-note { color: var(--muted); font-size: 0.88rem; }
+  .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 820px) { .panels { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+  }
+  .card h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  canvas { width: 100%; height: auto; display: block; background: #0f172a; border-radius: 6px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+  @media (max-width: 640px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .stat .k { color: var(--muted); font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .v { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .status {
+    margin-top: 14px; border-radius: 10px; padding: 12px 16px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel);
+  }
+  .status.good { border-color: var(--good); color: var(--good); }
+  .status.bad { border-color: var(--bad); color: var(--bad); }
+  .status.warn { border-color: var(--warn); color: var(--warn); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 0.9rem; }
+  .legend span::before { content: "● "; }
+  .lg-ada { color: var(--bad); } .lg-rms { color: var(--good); } .lg-g { color: var(--accent); }
+  .explainer { margin-top: 22px; }
+  .explainer h2 { font-size: 1.15rem; }
+  .explainer p, .explainer li { color: var(--text); }
+  .explainer code { color: var(--accent); }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 0.95rem; }
+  th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+  th { background: #1e293b; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 37 — RMSProp Explorer</h1>
+  <p class="sub">RMSProp (Root Mean Square Propagation) keeps AdaGrad's per-parameter learning rates but fixes its flaw: AdaGrad's G<sub>t</sub> sums every squared gradient from the first step, so the effective learning rate collapses and training stalls. RMSProp replaces the sum with an exponentially weighted moving average V<sub>t</sub> that forgets old gradients. Feed both optimizers the same gradient sequence and watch.</p>
+
+  <div class="rule">
+    AdaGrad: <code>G<sub>t</sub> = G<sub>t−1</sub> + g<sub>t</sub>²</code>, update <code>w<sub>t+1</sub> = w<sub>t</sub> − [α / √(G<sub>t</sub> + ε)] · g<sub>t</sub></code>.<br>
+    RMSProp: <code>V<sub>t</sub> = β · V<sub>t−1</sub> + (1 − β) · g<sub>t</sub>²</code> (β generally 0.95), update <code>w<sub>t+1</sub> = w<sub>t</sub> − [α / √(V<sub>t</sub> + ε)] · g<sub>t</sub></code> — same form, V<sub>t</sub> in place of G<sub>t</sub>.
+  </div>
+
+  <div class="controls">
+    <div class="row">
+      <label for="alpha">Base learning rate α</label>
+      <input type="range" id="alpha" min="0.01" max="0.50" step="0.01" value="0.10">
+      <span class="lr-val" id="alphaVal">0.10</span>
+    </div>
+    <div class="row">
+      <label for="beta">Decay factor β (Keras: rho)</label>
+      <input type="range" id="beta" min="0.50" max="0.99" step="0.01" value="0.95">
+      <span class="lr-val" id="betaVal">0.95</span>
+      <span class="preset-note">β = 0.95 is the video's standard value. Higher β = slower forgetting (effective window 1/(1−β) grows); lower β = faster forgetting.</span>
+    </div>
+    <div class="row">
+      <button id="stepBtn">Step ×1</button>
+      <button id="step10Btn">Step ×10</button>
+      <button id="runBtn" class="primary">Run</button>
+      <button id="resetBtn">Reset</button>
+      <span class="preset-note">Both optimizers see the same illustrative gradient sequence (gradients stay sizable, as on a non-convex neural-network problem). Changing α or β resets the run.</span>
+    </div>
+  </div>
+
+  <div class="panels">
+    <div class="card">
+      <h2>Accumulators — G<sub>t</sub> (AdaGrad) vs V<sub>t</sub> (RMSProp), log scale</h2>
+      <canvas id="accCanvas" width="640" height="360"></canvas>
+      <div class="legend">
+        <span class="lg-ada">AdaGrad G<sub>t</sub> — only grows</span>
+        <span class="lg-rms">RMSProp V<sub>t</sub> — bounded</span>
+      </div>
+      <h2 style="margin-top:14px;">Gradient sequence g<sub>t</sub> (illustrative)</h2>
+      <canvas id="gradCanvas" width="640" height="180"></canvas>
+    </div>
+    <div class="card">
+      <h2>Effective learning rates α / √(accumulator + ε), log scale</h2>
+      <canvas id="lrCanvas" width="640" height="360"></canvas>
+      <div class="legend">
+        <span class="lg-ada">AdaGrad — decays toward 0</span>
+        <span class="lg-rms">RMSProp — stays usable</span>
+      </div>
+      <h2 style="margin-top:14px;">EWMA weights (1−β)·β<sup>k</sup> in V<sub>t</sub> — updates with β</h2>
+      <canvas id="weightCanvas" width="640" height="180"></canvas>
+      <p class="preset-note">Newest squared gradient (k = 0) always has weight 1−β; each older one is multiplied by another power of β. With V<sub>0</sub> = 0 and β = 0.95, the first step is V<sub>1</sub> = 0.05 · g<sub>1</sub>².</p>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Step</div><div class="v" id="statStep">0</div></div>
+    <div class="stat"><div class="k">Gradient g<sub>t</sub></div><div class="v" id="statG">—</div></div>
+    <div class="stat"><div class="k">G<sub>t</sub> (AdaGrad)</div><div class="v" id="statGt">0.00</div></div>
+    <div class="stat"><div class="k">V<sub>t</sub> (RMSProp)</div><div class="v" id="statVt">0.00</div></div>
+    <div class="stat"><div class="k">Effective LR — AdaGrad</div><div class="v" id="statEffAda">—</div></div>
+    <div class="stat"><div class="k">Effective LR — RMSProp</div><div class="v" id="statEffRms">—</div></div>
+    <div class="stat"><div class="k">RMSProp / AdaGrad rate</div><div class="v" id="statRatio">—</div></div>
+    <div class="stat"><div class="k">Effective window 1/(1−β)</div><div class="v" id="statWindow">20.0</div></div>
+  </div>
+
+  <div class="status" id="statusBox">Press Step or Run. AdaGrad's G<sub>t</sub> should climb without bound while RMSProp's V<sub>t</sub> levels off — and AdaGrad's effective learning rate should sink below the stall line while RMSProp's stays usable.</div>
+
+  <div class="explainer">
+    <h2>What to try</h2>
+    <ul>
+      <li><strong>β = 0.95, α = 0.10, Run:</strong> G<sub>t</sub> (red, left) keeps growing because it sums every squared gradient from step 1. V<sub>t</sub> (green) rises at first, then plateaus — old squared gradients are multiplied by higher powers of β and fade away. On the right, AdaGrad's effective rate decays through the yellow stall line (0.01), while RMSProp's stays near α. That gap is why AdaGrad stalls on neural networks and RMSProp converges.</li>
+      <li><strong>β = 0.50:</strong> forgetting is fast — V<sub>t</sub> tracks only the last couple of gradients (window 2), so the newest squared gradient carries weight 0.50. <strong>β = 0.99:</strong> forgetting is slow (window 100), V<sub>t</sub> builds up much more before leveling off, and RMSProp behaves closer to AdaGrad for longer. The video's standard, β = 0.95 (window 20), sits between the two.</li>
+      <li><strong>α slider:</strong> α scales both effective rates equally — it cannot rescue AdaGrad, whose rate still decays like 1/√G<sub>t</sub>. Only changing how the accumulator is computed (RMSProp's one small change) fixes the collapse.</li>
+      <li><strong>Check the first step:</strong> after one Step, V<sub>1</sub> must equal (1−β)·g<sub>1</sub>² exactly (V<sub>0</sub> = 0). With β = 0.95 that is 0.05·g<sub>1</sub>² — the expansion proof from the video, live.</li>
+    </ul>
+    <h2>The expansion proof, with β = 0.95 and V<sub>0</sub> = 0</h2>
+    <table>
+      <tr><th>Step</th><th>V<sub>t</sub> expanded</th><th>Weights</th></tr>
+      <tr><td>V<sub>1</sub></td><td>0.95 × 0 + 0.05 × g<sub>1</sub>²</td><td>g<sub>1</sub>² : 0.0500</td></tr>
+      <tr><td>V<sub>2</sub></td><td>β·V<sub>1</sub> + 0.05·g<sub>2</sub>²</td><td>g<sub>2</sub>² : 0.0500, g<sub>1</sub>² : 0.0475</td></tr>
+      <tr><td>V<sub>3</sub></td><td>β·V<sub>2</sub> + 0.05·g<sub>3</sub>²</td><td>g<sub>3</sub>² : 0.0500, g<sub>2</sub>² : 0.0475, g<sub>1</sub>² : 0.0451</td></tr>
+      <tr><td>In general</td><td>V<sub>t</sub> = (1−β)·g<sub>t</sub>² + β(1−β)·g<sub>t−1</sub>² + β²(1−β)·g<sub>t−2</sub>² + …</td><td>g<sub>t−k</sub>² : (1−β)·β<sup>k</sup></td></tr>
+    </table>
+    <h2>AdaGrad vs RMSProp at a glance</h2>
+    <table>
+      <tr><th></th><th>AdaGrad</th><th>RMSProp</th></tr>
+      <tr><td>Accumulator</td><td>G<sub>t</sub> = G<sub>t−1</sub> + g<sub>t</sub>² (sum of all squared gradients)</td><td>V<sub>t</sub> = β·V<sub>t−1</sub> + (1−β)·g<sub>t</sub>² (EWMA, β generally 0.95)</td></tr>
+      <tr><td>Oldest gradient</td><td>Full weight forever</td><td>Decays as powers of β — forgotten</td></tr>
+      <tr><td>Effective learning rate</td><td>α / √(G<sub>t</sub> + ε) — shrinks toward 0, stalls</td><td>α / √(V<sub>t</sub> + ε) — never becomes tiny</td></tr>
+      <tr><td>Convex (linear regression)</td><td>Reaches the minimum</td><td>Reaches the minimum — looks identical</td></tr>
+      <tr><td>Non-convex (neural network)</td><td>Cannot reach the minimum</td><td>Reaches the minimum</td></tr>
+    </table>
+    <p>Gradient values in this demo are illustrative (a fixed simulated sequence, not measured from a real network). The update rules, β = 0.95, V<sub>0</sub> = 0, and the convex-vs-non-convex behaviour are exactly as in the video. In Keras: <code>RMSprop(learning_rate=0.001, rho=0.95)</code> — <code>rho</code> is the β in V<sub>t</sub>.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- Model: one parameter, one illustrative gradient sequence.
+// g(t) = exp(-t/400) + 0.4 + 0.08*sin(t*2.3)  (t starts at 1; gradients stay
+// sizable over long training, as on a non-convex neural-network problem).
+// AdaGrad: G_t = G_{t-1} + g_t^2.  RMSProp: V_t = beta*V_{t-1} + (1-beta)*g_t^2.
+// Effective LR: alpha / sqrt(accumulator + eps). V_0 = G_0 = 0.
+var EPS = 1e-8;
+var STALL = 0.01;
+var state = null;
+var timer = null;
+
+function gradAt(t) { return Math.exp(-t / 400) + 0.4 + 0.08 * Math.sin(t * 2.3); }
+function effRate(alpha, acc) { return alpha / Math.sqrt(acc + EPS); }
+function ewmaWeight(beta, k) { return (1 - beta) * Math.pow(beta, k); }
+
+function reset() {
+  stopRun();
+  var alpha = parseFloat(document.getElementById("alpha").value);
+  var beta = parseFloat(document.getElementById("beta").value);
+  state = {
+    alpha: alpha, beta: beta, step: 0, Gt: 0, Vt: 0,
+    gs: [], Gs: [], Vs: [], effAda: [], effRms: []
+  };
+  document.getElementById("alphaVal").textContent = alpha.toFixed(2);
+  document.getElementById("betaVal").textContent = beta.toFixed(2);
+  drawAll();
+  updateStats();
+  setStatus("", "Press Step or Run. AdaGrad's G_t should climb without bound while RMSProp's V_t levels off — and AdaGrad's effective learning rate should sink below the stall line while RMSProp's stays usable.");
+}
+
+function stepOnce() {
+  state.step += 1;
+  var g = gradAt(state.step);
+  state.Gt += g * g;                                       // AdaGrad: plain sum
+  state.Vt = state.beta * state.Vt + (1 - state.beta) * g * g;  // RMSProp: EWMA
+  state.gs.push(g);
+  state.Gs.push(state.Gt);
+  state.Vs.push(state.Vt);
+  state.effAda.push(effRate(state.alpha, state.Gt));
+  state.effRms.push(effRate(state.alpha, state.Vt));
+}
+
+function stepN(n) { for (var i = 0; i < n; i++) stepOnce(); drawAll(); updateStats(); updateStatus(); }
+
+function startRun() {
+  if (timer) { stopRun(); return; }
+  document.getElementById("runBtn").textContent = "Pause";
+  timer = setInterval(function () { stepN(2); if (state.step >= 400) stopRun(); }, 60);
+}
+function stopRun() {
+  if (timer) { clearInterval(timer); timer = null; }
+  document.getElementById("runBtn").textContent = "Run";
+}
+
+function setStatus(cls, msg) {
+  var el = document.getElementById("statusBox");
+  el.className = "status" + (cls ? " " + cls : "");
+  el.textContent = msg;
+}
+function updateStatus() {
+  if (state.step === 0) return;
+  var ea = state.effAda[state.effAda.length - 1];
+  var er = state.effRms[state.effRms.length - 1];
+  if (ea < STALL && er >= STALL) {
+    setStatus("bad", "Step " + state.step + ": AdaGrad's effective rate (" + ea.toFixed(4) + ") is below the stall line — its updates are negligible. RMSProp's rate (" + er.toFixed(4) + ") is still " + (er / ea).toFixed(1) + "x larger, so its updates keep flowing. This is exactly the stall RMSProp fixes.");
+  } else if (state.step >= 20) {
+    setStatus("warn", "Step " + state.step + ": G_t = " + state.Gt.toFixed(1) + " keeps growing while V_t = " + state.Vt.toFixed(2) + " stays bounded. Keep running — AdaGrad's rate decays like 1/sqrt(G_t) and will cross the stall line; RMSProp's will not.");
+  } else {
+    setStatus("good", "Step " + state.step + ": both accumulators are still small, so both effective rates are usable. The difference grows with every step, because G_t never forgets and V_t does.");
+  }
+}
+
+function updateStats() {
+  document.getElementById("statStep").textContent = state.step;
+  document.getElementById("statWindow").textContent = (1 / (1 - state.beta)).toFixed(1);
+  if (state.step === 0) {
+    document.getElementById("statG").textContent = "—";
+    document.getElementById("statGt").textContent = "0.00";
+    document.getElementById("statVt").textContent = "0.00";
+    document.getElementById("statEffAda").textContent = "—";
+    document.getElementById("statEffRms").textContent = "—";
+    document.getElementById("statRatio").textContent = "—";
+    return;
+  }
+  var ea = state.effAda[state.effAda.length - 1];
+  var er = state.effRms[state.effRms.length - 1];
+  document.getElementById("statG").textContent = state.gs[state.gs.length - 1].toFixed(3);
+  document.getElementById("statGt").textContent = state.Gt.toFixed(2);
+  document.getElementById("statVt").textContent = state.Vt.toFixed(4);
+  document.getElementById("statEffAda").textContent = ea.toFixed(4);
+  document.getElementById("statEffRms").textContent = er.toFixed(4);
+  document.getElementById("statRatio").textContent = (er / ea).toFixed(1) + "x";
+}
+
+// ---- Canvas helpers (log-scale line plots + bar chart) ----
+function setupCanvas(id) {
+  var c = document.getElementById(id);
+  return { c: c, ctx: c.getContext("2d"), W: c.width, H: c.height };
+}
+function logRange(seriesList) {
+  var lo = Infinity, hi = -Infinity;
+  seriesList.forEach(function (s) {
+    s.forEach(function (v) { if (v > 0) { var l = Math.log10(v); if (l < lo) lo = l; if (l > hi) hi = l; } });
+  });
+  if (!isFinite(lo)) { lo = -2; hi = 1; }
+  lo = Math.floor(lo); hi = Math.ceil(hi);
+  if (hi - lo < 1) hi = lo + 1;
+  return [lo, hi];
+}
+function drawLogLines(id, series, colors, stallLine) {
+  var s = setupCanvas(id), ctx = s.ctx, W = s.W, H = s.H;
+  ctx.fillStyle = "#0f172a"; ctx.fillRect(0, 0, W, H);
+  var padL = 52, padR = 12, padT = 12, padB = 28;
+  var iw = W - padL - padR, ih = H - padT - padB;
+  var n = Math.max.apply(null, series.map(function (a) { return a.length; }).concat([1]));
+  var r = logRange(series), lo = r[0], hi = r[1];
+  function X(i) { return padL + (n <= 1 ? 0 : (i / (n - 1)) * iw); }
+  function Y(v) { return padT + (1 - (Math.log10(Math.max(v, 1e-12)) - lo) / (hi - lo)) * ih; }
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px sans-serif"; ctx.textAlign = "right";
+  for (var p = lo; p <= hi; p++) {
+    var y = Y(Math.pow(10, p));
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + iw, y); ctx.stroke();
+    ctx.fillText("1e" + p, padL - 6, y + 4);
+  }
+  ctx.textAlign = "center";
+  ctx.fillText("step", padL + iw / 2, H - 6);
+  if (stallLine) {
+    var sy = Y(stallLine);
+    ctx.strokeStyle = "#fbbf24"; ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(padL, sy); ctx.lineTo(padL + iw, sy); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#fbbf24"; ctx.textAlign = "left";
+    ctx.fillText("stall line 0.01", padL + 6, sy - 6);
+  }
+  series.forEach(function (data, si) {
+    if (data.length === 0) return;
+    ctx.strokeStyle = colors[si]; ctx.lineWidth = 2.2; ctx.beginPath();
+    data.forEach(function (v, i) { var x = X(i), y = Y(v); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+    ctx.stroke();
+  });
+}
+function drawBars(id, values, color, xlabel) {
+  var s = setupCanvas(id), ctx = s.ctx, W = s.W, H = s.H;
+  ctx.fillStyle = "#0f172a"; ctx.fillRect(0, 0, W, H);
+  var padL = 52, padR = 12, padT = 12, padB = 28;
+  var iw = W - padL - padR, ih = H - padT - padB;
+  var maxV = Math.max.apply(null, values.concat([0.001])) * 1.15;
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px sans-serif"; ctx.textAlign = "right";
+  for (var f = 0; f <= 4; f++) {
+    var v = (maxV * f) / 4, y = padT + ih - (v / maxV) * ih;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + iw, y); ctx.stroke();
+    ctx.fillText(v.toFixed(3), padL - 6, y + 4);
+  }
+  var bw = iw / values.length;
+  ctx.fillStyle = color;
+  values.forEach(function (v, i) {
+    var h = (v / maxV) * ih;
+    ctx.fillRect(padL + i * bw + 0.5, padT + ih - h, Math.max(bw - 1, 1), h);
+  });
+  ctx.fillStyle = "#94a3b8"; ctx.textAlign = "center";
+  ctx.fillText(xlabel, padL + iw / 2, H - 6);
+}
+function drawGrads() {
+  var vals = state.gs.length ? state.gs : [gradAt(1)];
+  drawBars("gradCanvas", vals, "#38bdf8", "step  (illustrative gradients)");
+}
+function drawWeights() {
+  var ws = [];
+  for (var k = 0; k <= 60; k++) ws.push(ewmaWeight(state.beta, k));
+  drawBars("weightCanvas", ws, "#38bdf8", "age k  (0 = newest g_t squared)");
+}
+function drawAll() {
+  drawLogLines("accCanvas", [state.Gs, state.Vs], ["#f43f5e", "#4ade80"], null);
+  drawLogLines("lrCanvas", [state.effAda, state.effRms], ["#f43f5e", "#4ade80"], STALL);
+  drawGrads();
+  drawWeights();
+}
+
+document.getElementById("stepBtn").addEventListener("click", function () { stopRun(); stepN(1); });
+document.getElementById("step10Btn").addEventListener("click", function () { stopRun(); stepN(10); });
+document.getElementById("runBtn").addEventListener("click", startRun);
+document.getElementById("resetBtn").addEventListener("click", reset);
+document.getElementById("alpha").addEventListener("input", reset);
+document.getElementById("beta").addEventListener("input", reset);
+reset();
+</script>
+</body>
+</html>

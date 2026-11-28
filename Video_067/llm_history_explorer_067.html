@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 67 — From LSTMs to ChatGPT: Timeline Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--text:#e2e8f0;--muted:#94a3b8;--accent:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--border:#334155}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:20px;line-height:1.5}
+  h1{font-size:22px;margin:0 0 4px}
+  h2{font-size:16px;margin:22px 0 8px;color:var(--accent)}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:16px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px}
+  .stages{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+  button{background:#1e293b;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;cursor:pointer;font-size:13px}
+  button:hover{border-color:var(--accent)}
+  button.active{background:var(--accent);color:#082f49;font-weight:700;border-color:var(--accent)}
+  .detail h3{margin:0 0 6px;font-size:17px}
+  .detail .paper{color:var(--warn);font-size:13px;margin-bottom:8px}
+  .detail p{margin:6px 0;font-size:14px}
+  .detail .prob{color:var(--bad)}
+  .detail .fix{color:var(--good)}
+  label{font-size:13px;color:var(--muted)}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  .row{display:flex;gap:16px;flex-wrap:wrap}
+  .col{flex:1 1 300px}
+  .big{font-size:20px;font-weight:700}
+  .note{font-size:12px;color:var(--muted)}
+  canvas{width:100%;height:180px;background:var(--panel);border:1px solid var(--border);border-radius:8px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{border:1px solid var(--border);padding:6px 8px;text-align:left}
+  th{background:#1e293b}
+  .word{display:inline-block;padding:2px 6px;margin:2px;border-radius:6px;border:1px solid var(--border);font-size:12px}
+</style>
+</head>
+<body>
+<h1>🤖 Day 67 — From LSTMs to ChatGPT</h1>
+<div class="sub">Interactive explorer for the five stages of LLM history. All facts below come from the Day 67 video notes.</div>
+
+<div class="card">
+  <h2>1. The five stages — click a stage</h2>
+  <div class="stages" id="stageBtns"></div>
+  <div class="detail" id="stageDetail"></div>
+</div>
+
+<div class="card">
+  <h2>2. Why one context vector forgets — sentence length</h2>
+  <p class="note">The video states that plain encoder–decoder translation quality (BLEU) falls off sharply beyond about 30 input words, because early words are forgotten (recency bias). The bars below are a <b>schematic illustration</b> of that claim — the video gives no numeric BLEU values, so no numbers are invented here. Drag the slider to change the sentence length and watch the early words fade in the plain model, while attention keeps every word reachable.</p>
+  <label>Sentence length (words): <span class="big" id="lenVal">12</span></label>
+  <input type="range" id="lenSlider" min="4" max="60" value="12">
+  <div class="row">
+    <div class="col">
+      <h2>Plain encoder–decoder (one context vector)</h2>
+      <div id="plainWords"></div>
+      <p class="note" id="plainNote"></p>
+    </div>
+    <div class="col">
+      <h2>With attention (fresh vector per step)</h2>
+      <div id="attnWords"></div>
+      <p class="note" id="attnNote"></p>
+    </div>
+  </div>
+  <canvas id="bleuCanvas" width="900" height="180"></canvas>
+  <p class="note">Schematic quality curve: flat for short sentences, falling sharply past ~30 words (as described in the video). With attention, quality holds up on long inputs.</p>
+</div>
+
+<div class="card">
+  <h2>3. Attention cost calculator</h2>
+  <p class="note">From the video: for N input words and M output words, attention needs N × M similarity computations (quadratic complexity). Try it:</p>
+  <label>N (input words): <span class="big" id="nVal">30</span></label>
+  <input type="range" id="nSlider" min="1" max="200" value="30">
+  <label>M (output words): <span class="big" id="mVal">30</span></label>
+  <input type="range" id="mSlider" min="1" max="200" value="30">
+  <p>Similarity computations: <span class="big" id="costVal">900</span> <span class="note" id="costNote"></span></p>
+</div>
+
+<div class="card">
+  <h2>4. What makes an LLM "large"? (GPT-3, from the video)</h2>
+  <table>
+    <tr><th>Quality</th><th>GPT-3 figure / description from the video</th></tr>
+    <tr><td>Data</td><td>~45 TB from books, websites and the internet in general; billions of words, deliberately diverse</td></tr>
+    <tr><td>Parameters</td><td>175 billion</td></tr>
+    <tr><td>Hardware</td><td>Supercomputer with thousands of NVIDIA GPUs, huge RAM, fast connectivity</td></tr>
+    <tr><td>Time</td><td>Days to weeks, depending on scale</td></tr>
+    <tr><td>Cost</td><td>Millions of dollars (₹10–20 crore and beyond)</td></tr>
+    <tr><td>Energy</td><td>Roughly as much as a small city consumes in a month</td></tr>
+  </table>
+  <p class="note">ChatGPT = GPT-3 + supervised fine-tuning on human conversations + RLHF (humans rank responses → reward model → reinforcement learning). Released November 2022. GPT is the model; ChatGPT is the chatbot application built on it.</p>
+</div>
+
+<script>
+"use strict";
+// ---- Stage data (from Day 67 notes only) ----
+var STAGES = [
+  {name:"1. Encoder–Decoder", year:2014,
+   paper:"“Sequence to Sequence Learning with Neural Networks” — Sutskever, Vinyals & Le (Google)",
+   innovation:"An Encoder (LSTM) reads the input word by word and compresses it; a Decoder (LSTM) generates the output one word at a time. Example: “I love India” → “Mujhe Bharat se pyaar hai”.",
+   problem:"The whole sentence is compressed into ONE context vector. On long inputs the early words are forgotten (recency bias) and BLEU quality falls sharply beyond ~30 words.",
+   fix:"Next stage: give the decoder access to every encoder state."},
+  {name:"2. Attention", year:2014,
+   paper:"“Neural Machine Translation by Jointly Learning to Align and Translate” — Bahdanau, Cho & Bengio",
+   innovation:"No single context vector: the decoder sees all encoder hidden states and, at each step, dynamically picks the states relevant to the word being produced. A fresh context vector per step.",
+   problem:"Cost: N × M similarity computations (quadratic). Worse, the LSTM underneath is still sequential — one word at a time.",
+   fix:"Next stage: remove the RNN entirely so processing can be parallel."},
+  {name:"3. Transformers", year:2017,
+   paper:"“Attention Is All You Need” — Vaswani et al. (Google Brain)",
+   innovation:"No LSTM or RNN cell at all. Self-attention inside encoder and decoder blocks, plus fully connected layers, normalization layers and embeddings. All words seen simultaneously.",
+   problem:"Training from scratch needs good GPUs, significant time, and huge data (1–1.5 lakh to 10 lakh rows for sentiment analysis) — impossible for small datasets of 100–1,000 rows.",
+   fix:"Next stage: pre-train once on general data, then fine-tune cheaply."},
+  {name:"4. Transfer Learning", year:2018,
+   paper:"ULMFiT — “Universal Language Model Fine-tuning for Text Classification” — Howard & Ruder",
+   innovation:"Pre-train on language modelling (next-word prediction — no labels needed, any text works), then fine-tune. An AWD-LSTM pre-trained on Wikipedia, fine-tuned on 100 rows, beat a from-scratch model trained on 10,000 rows.",
+   problem:"Two blockers had kept NLP from transfer learning: task specificity and lack of labelled parallel data. Language modelling removed both.",
+   fix:"Next stage: scale Transformer pre-training up to enormous size."},
+  {name:"5. LLMs → ChatGPT", year:2018,
+   paper:"BERT (Google, encoder-only) and GPT (OpenAI, decoder-only), October 2018 → GPT-2, GPT-3 → ChatGPT (November 2022)",
+   innovation:"Transformer language models trained at enormous scale (GPT-3: ~45 TB of data, 175 billion parameters). ChatGPT adds supervised fine-tuning + RLHF on top of GPT-3.",
+   problem:"Training an LLM needs GPU clusters, days to weeks, millions of dollars and city-scale energy — only large companies, governments or very large institutes can do it.",
+   fix:"After ChatGPT: GPT-4 and beyond, plus Llama (Meta), Claude, Mistral and others."}
+];
+
+var btnsEl = document.getElementById("stageBtns");
+var detailEl = document.getElementById("stageDetail");
+var currentStage = 0;
+function renderStage(i){
+  currentStage = i;
+  var s = STAGES[i];
+  var html = "<h3>" + s.name + " (" + s.year + ")</h3>";
+  html += "<div class='paper'>" + s.paper + "</div>";
+  html += "<p><b>Innovation:</b> " + s.innovation + "</p>";
+  html += "<p class='prob'><b>Problem it left:</b> " + s.problem + "</p>";
+  html += "<p class='fix'><b>→</b> " + s.fix + "</p>";
+  detailEl.innerHTML = html;
+  var btns = btnsEl.children;
+  for (var k = 0; k < btns.length; k++) btns[k].classList.toggle("active", k === i);
+}
+STAGES.forEach(function(s, i){
+  var b = document.createElement("button");
+  b.textContent = s.name + " · " + s.year;
+  b.addEventListener("click", function(){ renderStage(i); });
+  btnsEl.appendChild(b);
+});
+renderStage(0);
+
+// ---- Sentence-length forgetting visual (schematic) ----
+var EXAMPLE = ["Sadly,","mistakenly,","he","realized","his","offer","was","actually","an","opportunity","that","led","to","significant","personal","and","professional","growth"];
+function wordAt(i){
+  if (i < EXAMPLE.length) return EXAMPLE[i];
+  return "word" + (i + 1);
+}
+// Schematic memory strength of word i (0-based) in a sentence of length L for the plain model.
+// Illustrative only: strength decays with distance from the end; beyond ~30 words the first words are effectively gone.
+function plainStrength(i, L){
+  var distFromEnd = (L - 1) - i;
+  var s = Math.exp(-distFromEnd / 12);
+  return s;
+}
+function renderWords(){
+  var L = parseInt(document.getElementById("lenSlider").value, 10);
+  document.getElementById("lenVal").textContent = L;
+  var plainHtml = "", attnHtml = "";
+  for (var i = 0; i < L; i++){
+    var s = plainStrength(i, L);
+    var op = Math.max(0.08, s).toFixed(2);
+    plainHtml += "<span class='word' style='opacity:" + op + "'>" + wordAt(i) + "</span>";
+    attnHtml += "<span class='word'>" + wordAt(i) + "</span>";
+  }
+  document.getElementById("plainWords").innerHTML = plainHtml;
+  document.getElementById("attnWords").innerHTML = attnHtml;
+  var first = plainStrength(0, L);
+  document.getElementById("plainNote").textContent = L > 30
+    ? "Past ~30 words: the opening words (“Sadly, mistakenly”) have effectively faded (schematic strength " + first.toFixed(3) + "). The decoder mostly sees the end of the sentence."
+    : "Short sentence: the single context vector still holds the opening words (schematic strength " + first.toFixed(3) + ").";
+  document.getElementById("attnNote").textContent = "Attention keeps every encoder state reachable: the first decoder step can still attend strongly to “Sadly, mistakenly” at any length.";
+  drawCurve(L);
+}
+function drawCurve(L){
+  var c = document.getElementById("bleuCanvas");
+  var ctx = c.getContext("2d");
+  var W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, W, H);
+  // axes
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(50, 15); ctx.lineTo(50, H - 30); ctx.lineTo(W - 15, H - 30); ctx.stroke();
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px sans-serif";
+  ctx.fillText("Translation quality (schematic)", 55, 24);
+  ctx.fillText("Input length (words)", W - 150, H - 10);
+  // ~30-word marker
+  var x30 = 50 + (30 / 60) * (W - 65);
+  ctx.strokeStyle = "#fbbf24"; ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(x30, 15); ctx.lineTo(x30, H - 30); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#fbbf24"; ctx.fillText("~30 words", x30 + 5, 34);
+  // plain curve: flat then falling
+  ctx.strokeStyle = "#f43f5e"; ctx.lineWidth = 2.5; ctx.beginPath();
+  for (var x = 1; x <= 60; x++){
+    var q = x <= 30 ? 0.9 : Math.max(0.15, 0.9 - (x - 30) * 0.025);
+    var px = 50 + (x / 60) * (W - 65), py = (H - 30) - q * (H - 50);
+    if (x === 1) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  // attention curve: stays high
+  ctx.strokeStyle = "#4ade80"; ctx.beginPath();
+  for (var x2 = 1; x2 <= 60; x2++){
+    var q2 = 0.9 - x2 * 0.001;
+    var px2 = 50 + (x2 / 60) * (W - 65), py2 = (H - 30) - q2 * (H - 50);
+    if (x2 === 1) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2);
+  }
+  ctx.stroke();
+  // current-length marker
+  var cx = 50 + (L / 60) * (W - 65);
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(cx, 15); ctx.lineTo(cx, H - 30); ctx.stroke();
+  ctx.fillStyle = "#38bdf8"; ctx.fillText("you: " + L, cx + 4, H - 36);
+  ctx.fillStyle = "#f43f5e"; ctx.fillText("plain encoder–decoder", 60, 48);
+  ctx.fillStyle = "#4ade80"; ctx.fillText("with attention", 60, 64);
+}
+document.getElementById("lenSlider").addEventListener("input", renderWords);
+renderWords();
+
+// ---- Attention cost calculator ----
+function attentionCost(N, M){ return N * M; }
+function renderCost(){
+  var N = parseInt(document.getElementById("nSlider").value, 10);
+  var M = parseInt(document.getElementById("mSlider").value, 10);
+  document.getElementById("nVal").textContent = N;
+  document.getElementById("mVal").textContent = M;
+  var cost = attentionCost(N, M);
+  document.getElementById("costVal").textContent = cost.toLocaleString("en-IN");
+  document.getElementById("costNote").textContent = "= " + N + " × " + M + " (quadratic — double both and the cost quadruples: " + attentionCost(2 * N, 2 * M).toLocaleString("en-IN") + ")";
+}
+document.getElementById("nSlider").addEventListener("input", renderCost);
+document.getElementById("mSlider").addEventListener("input", renderCost);
+renderCost();
+</script>
+</body>
+</html>

@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 49 — Cat vs Dog CNN Explorer</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:#0f172a; color:#e2e8f0; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 22px; margin: 6px 0 4px; }
+  .sub { color:#94a3b8; font-size: 13.5px; margin: 0 0 18px; }
+  .card { background:#0b1220; border:1px solid #334155; border-radius:12px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:15px; margin:0 0 12px; color:#38bdf8; }
+  .row { display:flex; flex-wrap:wrap; gap:14px; }
+  .ctl { flex:1 1 160px; }
+  label { display:block; font-size:12.5px; color:#94a3b8; margin-bottom:4px; }
+  input[type=range] { width:100%; accent-color:#38bdf8; }
+  select, input[type=number] { width:100%; padding:7px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#e2e8f0; }
+  .val { font-weight:700; color:#e2e8f0; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid #1e293b; padding:7px 8px; text-align:left; }
+  th { color:#38bdf8; }
+  .big { font-size:20px; font-weight:800; }
+  .dog { color:#4ade80; } .cat { color:#fbbf24; }
+  .note { color:#94a3b8; font-size:12.5px; line-height:1.55; }
+  .bar { height:14px; background:#1e293b; border-radius:7px; overflow:hidden; margin-top:6px; }
+  .fill { height:100%; background:#38bdf8; }
+  .swatches { display:flex; gap:8px; margin-top:10px; }
+  .sw { flex:1; height:52px; border-radius:8px; border:1px solid #334155; display:flex; align-items:flex-end; justify-content:center; font-size:11px; padding-bottom:4px; color:#0f172a; font-weight:700; }
+  code { background:#1e293b; padding:1px 5px; border-radius:5px; font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🐱🐶 Day 49 — Cat vs Dog CNN Explorer</h1>
+  <p class="sub">The video's CNN: input 256×256×3 → Conv(32)+Pool → Conv(64)+Pool → Conv(128)+Pool → Flatten → Dense 128 → sigmoid. Change the sizes and watch shapes, parameters, and batches update. All math below is computed live.</p>
+
+  <div class="card">
+    <h2>1 · Architecture — shapes &amp; parameters</h2>
+    <div class="row">
+      <div class="ctl"><label>Image size (px, square) — <span class="val" id="imgVal">256</span></label>
+        <input type="range" id="imgSize" min="64" max="256" step="32" value="256"></div>
+      <div class="ctl"><label>Filters block 1 / 2 / 3</label>
+        <select id="filters"><option value="32,64,128" selected>32 → 64 → 128 (video)</option><option value="16,32,64">16 → 32 → 64</option><option value="64,128,256">64 → 128 → 256</option><option value="32,32,32">32 → 32 → 32</option></select></div>
+      <div class="ctl"><label>Dense units — <span class="val" id="denseVal">128</span></label>
+        <input type="range" id="dense" min="16" max="512" step="16" value="128"></div>
+      <div class="ctl"><label>Batch size — <span class="val" id="batchVal">32</span></label>
+        <input type="range" id="batch" min="8" max="128" step="8" value="32"></div>
+    </div>
+    <table><thead><tr><th>Layer</th><th>Output shape</th><th>Parameters</th></tr></thead><tbody id="shapeBody"></tbody></table>
+    <p>Total trainable parameters (computed): <span class="big" id="totalParams">—</span></p>
+    <p class="note">Kernels are 3×3 with 'valid' padding and 2×2 max pools, as in the video. Conv params = (3×3×in_channels + 1) × filters; Dense params = in × units + units. Note: the video reports <strong>about 4.8 million</strong> parameters from <code>model.summary()</code> — this explorer computes the count directly from the layer sizes you choose, so treat the video's figure as the reported one and this as a what-if calculator.</p>
+    <p>Batches per epoch: <span class="big" id="batches">—</span> <span class="note" id="batchNote"></span></p>
+  </div>
+
+  <div class="card">
+    <h2>2 · Sigmoid threshold — cat or dog?</h2>
+    <label>Model output ŷ (sigmoid probability) — <span class="val" id="sigVal">0.87</span></label>
+    <input type="range" id="sig" min="0" max="1" step="0.01" value="0.87">
+    <div class="bar"><div class="fill" id="sigBar" style="width:87%"></div></div>
+    <p>Prediction: <span class="big" id="pred">—</span></p>
+    <p class="note">Labels are alphabetical: cat = 0, dog = 1. Rule from the video: ŷ &gt; 0.5 → dog (1); ŷ ≤ 0.5 → cat (0). Drag across 0.50 and watch the decision flip.</p>
+  </div>
+
+  <div class="card">
+    <h2>3 · Normalisation — pixels ÷ 255</h2>
+    <label>Raw pixel value (0–255) — <span class="val" id="pixVal">200</span></label>
+    <input type="range" id="pix" min="0" max="255" step="1" value="200">
+    <p>Normalised value: <span class="big" id="pixNorm">—</span></p>
+    <div class="swatches"><div class="sw" id="swRaw">raw</div><div class="sw" id="swNorm">÷255</div></div>
+    <p class="note">x<sub>norm</sub> = x / 255 maps [0, 255] → [0, 1]. The video applies this to every image with <code>.map(preprocess)</code> — without it, results are poor. A single new photo is resized to 256×256, reshaped to (1, 256, 256, 3), divided by 255, then passed to <code>model.predict()</code>.</p>
+  </div>
+  <p class="note">Day 49 · Cat Vs Dog Image Classification Project · Next: Day 50 — Data Augmentation in Deep Learning.</p>
+</div>
+<script>
+"use strict";
+function convOut(n, k) { return n - k + 1; } // 'valid' padding, stride 1
+function poolOut(n) { return Math.floor(n / 2); } // 2x2 pool, stride 2
+function convParams(inC, filters) { return (3 * 3 * inC + 1) * filters; }
+function denseParams(inN, units) { return inN * units + units; }
+function fmt(n) { return n.toLocaleString("en-US"); }
+
+function computeArch(img, filters, denseUnits) {
+  var rows = [], total = 0, h = img, w = img, c = 3;
+  rows.push({ layer: "Input", shape: h + "\u00d7" + w + "\u00d7" + c, params: 0 });
+  for (var i = 0; i < filters.length; i++) {
+    var f = filters[i];
+    h = convOut(h, 3); w = convOut(w, 3);
+    var p = convParams(c, f); total += p; c = f;
+    rows.push({ layer: "Conv2D " + f + " (3\u00d73, ReLU)", shape: h + "\u00d7" + w + "\u00d7" + c, params: p });
+    h = poolOut(h); w = poolOut(w);
+    rows.push({ layer: "MaxPooling2D 2\u00d72", shape: h + "\u00d7" + w + "\u00d7" + c, params: 0 });
+  }
+  var flat = h * w * c;
+  rows.push({ layer: "Flatten", shape: fmt(flat), params: 0 });
+  var pd = denseParams(flat, denseUnits); total += pd;
+  rows.push({ layer: "Dense " + denseUnits + " (ReLU)", shape: String(denseUnits), params: pd });
+  var po = denseParams(denseUnits, 1); total += po;
+  rows.push({ layer: "Dense 1 (sigmoid)", shape: "1", params: po });
+  return { rows: rows, total: total, flat: flat, finalH: h, finalW: w, finalC: c };
+}
+
+function batchesPerEpoch(numImages, batchSize) { return Math.ceil(numImages / batchSize); }
+function predictLabel(yhat) { return yhat > 0.5 ? "dog" : "cat"; }
+function normalise(x) { return x / 255.0; }
+
+// Derived anchor from the video: 625 batches/epoch at batch size 32.
+// 625 x 32 = 20,000 training images (derived here, not stated directly in the notes).
+var VIDEO_BATCHES = 625, VIDEO_BATCH_SIZE = 32;
+var DERIVED_IMAGES = VIDEO_BATCHES * VIDEO_BATCH_SIZE;
+
+function refresh() {
+  var img = parseInt(document.getElementById("imgSize").value, 10);
+  var filters = document.getElementById("filters").value.split(",").map(Number);
+  var denseU = parseInt(document.getElementById("dense").value, 10);
+  var batch = parseInt(document.getElementById("batch").value, 10);
+  document.getElementById("imgVal").textContent = img;
+  document.getElementById("denseVal").textContent = denseU;
+  document.getElementById("batchVal").textContent = batch;
+  var r = computeArch(img, filters, denseU);
+  var html = "";
+  for (var i = 0; i < r.rows.length; i++) {
+    html += "<tr><td>" + r.rows[i].layer + "</td><td>" + r.rows[i].shape + "</td><td>" + fmt(r.rows[i].params) + "</td></tr>";
+  }
+  document.getElementById("shapeBody").innerHTML = html;
+  document.getElementById("totalParams").textContent = fmt(r.total);
+  var b = batchesPerEpoch(DERIVED_IMAGES, batch);
+  document.getElementById("batches").textContent = fmt(b);
+  document.getElementById("batchNote").textContent = "for " + fmt(DERIVED_IMAGES) + " training images (derived: the video's 625 batches \u00d7 batch 32). At batch 32 this gives 625, matching the video.";
+  // sigmoid
+  var y = parseFloat(document.getElementById("sig").value);
+  document.getElementById("sigVal").textContent = y.toFixed(2);
+  document.getElementById("sigBar").style.width = (y * 100) + "%";
+  var lab = predictLabel(y);
+  var el = document.getElementById("pred");
+  el.textContent = lab === "dog" ? "\uD83D\uDC36 DOG (1)" : "\uD83D\uDC31 CAT (0)";
+  el.className = "big " + lab;
+  // pixel
+  var px = parseInt(document.getElementById("pix").value, 10);
+  document.getElementById("pixVal").textContent = px;
+  document.getElementById("pixNorm").textContent = normalise(px).toFixed(3);
+  var grey = "rgb(" + px + "," + px + "," + px + ")";
+  document.getElementById("swRaw").style.background = grey;
+  document.getElementById("swRaw").textContent = "raw " + px;
+  var np = Math.round(normalise(px) * 255);
+  document.getElementById("swNorm").style.background = "rgb(" + np + "," + np + "," + np + ")";
+  document.getElementById("swNorm").textContent = "\u00f7255 \u2192 " + normalise(px).toFixed(2);
+}
+["imgSize", "filters", "dense", "batch", "sig", "pix"].forEach(function (id) {
+  document.getElementById(id).addEventListener("input", refresh);
+  document.getElementById(id).addEventListener("change", refresh);
+});
+refresh();
+</script>
+</body>
+</html>

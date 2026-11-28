@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Problem with the Perceptron — AND / OR / XOR</title>
+<style>
+  body { background:#0f172a; color:#e2e8f0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; margin:0; padding:18px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:#94a3b8; margin:0 0 14px; font-size:14px; line-height:1.6; }
+  .wrap { max-width:860px; margin:0 auto; }
+  .panel { background:#0b1220; border:1px solid #1e293b; border-radius:12px; padding:14px; margin-bottom:14px; }
+  canvas { width:100%; height:380px; display:block; background:#0b1220; border-radius:8px; }
+  button { background:#38bdf8; color:#0b1220; border:0; border-radius:8px; padding:10px 18px; font-size:15px; font-weight:700; cursor:pointer; margin-right:8px; }
+  button.active { background:#4ade80; }
+  button.ghost { background:transparent; color:#38bdf8; border:1px solid #38bdf8; }
+  .out { font-size:16px; line-height:1.8; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .good { color:#4ade80; font-weight:700; } .bad { color:#f43f5e; font-weight:700; }
+  table { border-collapse:collapse; margin:10px 0; }
+  td, th { border:1px solid #1e293b; padding:6px 14px; text-align:center; font-size:14px; }
+  th { color:#94a3b8; }
+  .one { color:#4ade80; font-weight:700; } .zero { color:#f43f5e; font-weight:700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AND / OR / XOR — can one line separate the classes?</h1>
+  <p class="sub">A perceptron draws a single straight line. AND and OR are linearly separable, so one line solves them. XOR forms a checkerboard — the two 1s sit on opposite corners — so no line can split it. Pick a dataset and watch the perceptron try: it trains the same way every time, stopping as soon as the line separates the classes (or after 10000 epochs).</p>
+
+  <div class="panel">
+    <button id="btnAND" onclick="select('AND')">AND</button>
+    <button id="btnOR" onclick="select('OR')">OR</button>
+    <button id="btnXOR" onclick="select('XOR')">XOR</button>
+    <button id="train" class="ghost">Train the perceptron (1000 epochs)</button>
+    <p class="out" id="verdict"></p>
+    <canvas id="cv" width="820" height="380"></canvas>
+  </div>
+
+  <div class="panel">
+    <h2 style="font-size:16px;margin:0 0 6px" id="tblTitle">AND truth table</h2>
+    <table id="tbl"></table>
+    <p class="out" id="explain"></p>
+  </div>
+
+  <p class="sub">The same result shows up in TensorFlow Playground (playground.tensorflow.org): with zero hidden layers — a single perceptron — and learning rate 0.1, a linearly separable dataset is solved almost immediately, while the XOR dataset never separates, however much time or how many epochs you give it. That failure is why the course moves on to the multilayer perceptron.</p>
+</div>
+<script>
+const DATA = {
+  AND: { pts:[{x:0,y:0,c:0},{x:0,y:1,c:0},{x:1,y:0,c:0},{x:1,y:1,c:1}],
+         rule:'output 1 only when both inputs are 1',
+         ok:'A single line puts the (1,1) point on one side and the three 0s on the other. The perceptron trains easily and divides the classes cleanly.' },
+  OR:  { pts:[{x:0,y:0,c:0},{x:0,y:1,c:1},{x:1,y:0,c:1},{x:1,y:1,c:1}],
+         rule:'output 1 if any input is 1',
+         ok:'A single line puts the (0,0) point on one side and the three 1s on the other. The perceptron classifies the dataset with a single line.' },
+  XOR: { pts:[{x:0,y:0,c:0},{x:0,y:1,c:1},{x:1,y:0,c:1},{x:1,y:1,c:0}],
+         rule:'output 1 only when the inputs differ',
+         ok:'The four points form a checkerboard: same inputs give 0, different inputs give 1. Any line that puts both 1s on one side also traps a 0 on that side — no clear-cut boundary exists, however long the perceptron trains.' }
+};
+let current='AND', w=[0,0,0], trained=false, attempts=0, epochsUsed=0;
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+function px(x){ return 130 + x*560; }
+function py(y){ return 320 - y*260; }
+function predict(p){ return (w[0]+w[1]*p.x+w[2]*p.y)>=0?1:0; }
+function misCount(){ let m=0; for(const p of DATA[current].pts) if(predict(p)!==p.c) m++; return m; }
+
+function draw(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.strokeStyle='#1e293b'; ctx.fillStyle='#94a3b8'; ctx.font='13px system-ui'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(px(0),py(0)); ctx.lineTo(px(1),py(0)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(px(0),py(0)); ctx.lineTo(px(0),py(1)); ctx.stroke();
+  ctx.fillText('0', px(0)-4, py(0)+22); ctx.fillText('1', px(1)-4, py(0)+22);
+  ctx.fillText('0', px(0)-22, py(0)+4); ctx.fillText('1', px(0)-22, py(1)+4);
+  ctx.fillStyle='#e2e8f0'; ctx.fillText('x1', px(0.5)-4, py(0)+40);
+  ctx.save(); ctx.translate(px(0)-48, py(0.5)); ctx.rotate(-Math.PI/2); ctx.fillText('x2', -8, 0); ctx.restore();
+  // best-effort line
+  if (trained && Math.abs(w[2])>1e-9){
+    ctx.strokeStyle = current==='XOR' ? '#f43f5e' : '#38bdf8';
+    ctx.setLineDash(current==='XOR' ? [8,6] : []);
+    ctx.lineWidth=3; ctx.beginPath(); let s=false;
+    for(let x=-0.2;x<=1.2;x+=0.02){ const y=-(w[0]+w[1]*x)/w[2]; if(y<-0.2||y>1.2) continue;
+      if(!s){ ctx.moveTo(px(x),py(y)); s=true; } else ctx.lineTo(px(x),py(y)); }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  for(const p of DATA[current].pts){
+    const wrong = trained && predict(p)!==p.c;
+    ctx.beginPath(); ctx.arc(px(p.x), py(p.y), 26, 0, 7);
+    ctx.fillStyle = p.c ? '#4ade80' : '#f43f5e'; ctx.fill();
+    ctx.strokeStyle = wrong ? '#fbbf24' : '#e2e8f0'; ctx.lineWidth = wrong?4:2; ctx.stroke();
+    ctx.fillStyle='#0b1220'; ctx.font='bold 22px system-ui'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(String(p.c), px(p.x), py(p.y)); ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+  }
+  const m = trained ? misCount() : null;
+  document.getElementById('verdict').innerHTML = trained
+    ? (m===0
+        ? '<span class="good">SOLVED — after '+epochsUsed+' epochs the line separates the classes. Misclassified: 0 / 4.</span>'
+        : '<span class="bad">FAILED — after '+epochsUsed+' epochs no line separates the classes. Misclassified: '+m+' / 4.</span> '+
+          (current==='XOR' ? 'This is the problem with the perceptron.' : ''))
+    : 'Press "Train the perceptron" to run up to 10000 epochs on '+current+'.';
+  document.getElementById('explain').textContent = DATA[current].rule+'. '+DATA[current].ok;
+}
+function select(name){
+  current=name; trained=false; w=[0,0,0];
+  ['AND','OR','XOR'].forEach(n=>document.getElementById('btn'+n).classList.toggle('active', n===name));
+  document.getElementById('tblTitle').textContent = name+' truth table';
+  const rows = DATA[name].pts.map(p=>'<tr><td>'+p.x+'</td><td>'+p.y+'</td><td class="'+(p.c?'one':'zero')+'">'+p.c+'</td></tr>').join('');
+  document.getElementById('tbl').innerHTML = '<tr><th>x&#8321;</th><th>x&#8322;</th><th>output</th></tr>'+rows;
+  draw();
+}
+document.getElementById('train').onclick=()=>{
+  // perceptron training, single update rule, lr 0.1 (as in the video's Playground demo);
+  // stops as soon as the line separates the classes, or after 10000 epochs
+  const lr=0.1, pts=DATA[current].pts;
+  w=[0,0,0]; epochsUsed=0;
+  for(let e=0;e<10000;e++){
+    const p=pts[Math.floor(Math.random()*pts.length)];
+    const yhat=(w[0]+w[1]*p.x+w[2]*p.y)>=0?1:0;
+    const d=lr*(p.c-yhat);
+    w=[w[0]+d, w[1]+d*p.x, w[2]+d*p.y];
+    epochsUsed=e+1;
+    if (pts.every(q=>((w[0]+w[1]*q.x+w[2]*q.y)>=0?1:0)===q.c)) break;
+  }
+  trained=true; attempts++; draw();
+};
+select('AND');
+</script>
+</body>
+</html>

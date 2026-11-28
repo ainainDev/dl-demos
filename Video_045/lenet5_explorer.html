@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LeNet-5 Explorer — CNN Architecture (Day 45)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; padding: 24px; }
+  h1 { font-size: 1.5rem; margin-bottom: 6px; }
+  h1 span { color: #38bdf8; }
+  .sub { color: #94a3b8; margin-bottom: 20px; font-size: 0.95rem; line-height: 1.5; max-width: 980px; }
+  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 20px; max-width: 1150px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: #0b1220; border: 1px solid #1e293b; border-radius: 12px; padding: 20px; }
+  .card h2 { font-size: 1.05rem; color: #38bdf8; margin-bottom: 12px; }
+  label { display: block; font-size: 0.88rem; color: #94a3b8; margin-bottom: 4px; }
+  .val { color: #e2e8f0; font-weight: 700; }
+  input[type=range] { width: 100%; margin: 6px 0 12px; accent-color: #38bdf8; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .presets button, .controls button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; padding: 7px 13px; cursor: pointer; font-size: 0.87rem; }
+  .presets button:hover, .controls button:hover { border-color: #38bdf8; color: #38bdf8; }
+  .controls { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+  .big { font-size: 1.9rem; font-weight: 800; color: #fbbf24; margin: 8px 0 2px; }
+  .formula { font-size: 0.95rem; color: #94a3b8; line-height: 1.6; }
+  .formula b { color: #e2e8f0; }
+  .note { font-size: 0.85rem; color: #94a3b8; line-height: 1.5; margin-top: 10px; }
+  .note b { color: #4ade80; }
+  .note .warn { color: #fbbf24; }
+  .layers { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+  .layer { border: 2px solid #334155; border-radius: 9px; padding: 9px 12px; background: #1e293b; opacity: 0.45; transition: opacity 0.15s; }
+  .layer.on { opacity: 1; }
+  .layer.cur { border-color: #fbbf24; background: #1e3a5f; }
+  .layer .lname { font-weight: 800; font-size: 0.95rem; }
+  .layer .lshape { float: right; font-weight: 800; color: #38bdf8; }
+  .layer .ldesc { font-size: 0.83rem; color: #94a3b8; margin-top: 2px; clear: both; }
+  .stepmsg { text-align: center; margin-top: 12px; font-size: 0.95rem; color: #e2e8f0; min-height: 1.4em; }
+  .stepmsg b { color: #fbbf24; }
+  .barwrap { height: 18px; background: #1e293b; border-radius: 9px; overflow: hidden; margin: 10px 0 4px; }
+  .bar { height: 100%; background: #4ade80; border-radius: 9px; transition: width 0.2s; }
+  .barlab { display: flex; justify-content: space-between; font-size: 0.8rem; color: #94a3b8; }
+  .footer { color: #64748b; font-size: 0.82rem; margin-top: 20px; max-width: 1150px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<h1>LeNet-5 <span>Explorer</span> — CNN Architecture (Day 45)</h1>
+<p class="sub">LeNet-5 (Yann LeCun, 1998) is the first successful CNN, built for handwritten pin codes. Step through its layers and watch the size walk: <b>32×32 → 28×28×6 → 14×14×6 → 10×10×16 → 5×5×16 → 400 → 120 → 84 → 10</b>. Then use the size calculator to change the input, filter, and pooling choices and recompute every output size yourself.</p>
+
+<div class="grid">
+  <div class="card">
+    <h2>1 · Layer walk: LeNet-5 step by step</h2>
+    <div class="layers" id="layers"></div>
+    <div class="controls">
+      <button onclick="stepOnce()">▶ Next layer</button>
+      <button onclick="walkAll()">Show all</button>
+      <button onclick="resetWalk()">Reset</button>
+    </div>
+    <p class="stepmsg" id="stepMsg"></p>
+    <p class="note">Notice the two patterns: a convolution is <b>followed by pooling</b>, and the filters <b>grow deeper (6 → 16)</b> while the spatial size shrinks (32 → 28 → 14 → 10 → 5). LeNet-5 uses <span class="warn">average pooling</span> and <span class="warn">tanh</span> — the best activation available in 1998; modern CNNs use ReLU. It is called "5" because each convolution + pooling pair counts as one of its five layers.</p>
+  </div>
+
+  <div class="card">
+    <h2>2 · Size + parameter calculator (LeNet-5 knobs)</h2>
+    <div class="presets">
+      <button onclick="calcPreset(32,5,2,6,16)">Video: LeNet-5</button>
+      <button onclick="calcPreset(32,3,2,6,16)">3×3 filters</button>
+      <button onclick="calcPreset(28,5,2,6,16)">28×28 input</button>
+    </div>
+    <label>Input size (square): <span class="val" id="inVal">32</span></label>
+    <input type="range" id="inp" min="16" max="64" value="32" oninput="calcUpdate()">
+    <label>Filter size (square, stride 1, no padding): <span class="val" id="kVal">5</span></label>
+    <input type="range" id="kern" min="3" max="7" step="2" value="5" oninput="calcUpdate()">
+    <label>Pool size (= stride): <span class="val" id="pVal">2</span></label>
+    <input type="range" id="pool" min="2" max="3" value="2" oninput="calcUpdate()">
+    <label>Filters, conv 1: <span class="val" id="f1Val">6</span></label>
+    <input type="range" id="f1" min="1" max="32" value="6" oninput="calcUpdate()">
+    <label>Filters, conv 2: <span class="val" id="f2Val">16</span></label>
+    <input type="range" id="f2" min="1" max="64" value="16" oninput="calcUpdate()">
+    <div class="formula">Conv output (per dimension): <b>n − k + 1</b> · Pool output: <b>floor((n − p) / p) + 1</b> · Depth = number of filters</div>
+    <div class="big" id="cPath">32 → 28×28×6 → 14×14×6 → 10×10×16 → 5×5×16 → 400</div>
+    <div class="formula">Flatten = <b id="cFlat">5 × 5 × 16 = 400</b> · FC weights: <b id="cW1">400 × 120 = 48,000</b>, <b id="cW2">120 × 84 = 10,080</b>, <b id="cW3">84 × 10 = 840</b> · FC total <b id="cTot">58,920</b> (video: ≈60,000 trainable parameters in total)</div>
+    <div class="barwrap"><div class="bar" id="cBar"></div></div>
+    <div class="barlab"><span>first FC layer's share of FC weights</span><span id="cPct">81%</span></div>
+    <p class="note">With the video's settings you get exactly the LeNet-5 walk. Try <b>3×3 filters</b>: 32 → 30 → 15 → 13 → 6, flatten 6×6×16 = <b>576</b> — the first FC layer alone jumps to 576 × 120 = <b>69,120</b> weights. That is why the knobs (filters, stride, padding, FC sizes) define each architecture.</p>
+  </div>
+</div>
+
+<p class="footer">From Day 45 — "CNN Architecture | LeNet-5 Architecture": every CNN follows input → (convolution → activation → pooling) repeated → flatten → fully connected → output (1 sigmoid neuron for binary, softmax for multi-class). LeNet-5: 32×32 → 28×28×6 → 14×14×6 → 10×10×16 → 5×5×16 → 400 → 120 → 84 → 10, ~60,000 parameters, average pooling + tanh. Next: Day 46 — CNN vs ANN.</p>
+
+<script>
+// ---------- Pure size / parameter maths (also checked with node) ----------
+function convOut(n, k) { return n - k + 1; }               // stride 1, no padding
+function poolOut(n, p) { return Math.floor((n - p) / p) + 1; } // pool = stride = p
+function flattenSize(h, w, c) { return h * w * c; }
+function fcWeights(nIn, nOut) { return nIn * nOut; }
+function lenetWalk(input, k, p, f1, f2) {
+  var c1 = convOut(input, k);        // 32 -> 28
+  var p1 = poolOut(c1, p);           // 28 -> 14
+  var c2 = convOut(p1, k);           // 14 -> 10
+  var p2 = poolOut(c2, p);           // 10 -> 5
+  var flat = flattenSize(p2, p2, f2);
+  return { c1: c1, p1: p1, c2: c2, p2: p2, flat: flat,
+           w1: fcWeights(flat, 120), w2: fcWeights(120, 84), w3: fcWeights(84, 10) };
+}
+
+// ---------- Part 1: layer walk ----------
+var LAYERS = [
+  { name: "Input", shape: "32×32", desc: "Handwritten digit image (pin-code recognition)" },
+  { name: "Conv 1 — 6 filters, 5×5, tanh", shape: "28×28×6", desc: "Depth = number of filters (6); 32 − 5 + 1 = 28" },
+  { name: "AveragePooling — 2×2, stride 2", shape: "14×14×6", desc: "Average pooling (not max); each dimension halved" },
+  { name: "Conv 2 — 16 filters, 5×5, tanh", shape: "10×10×16", desc: "Filters grow deeper: 6 → 16; 14 − 5 + 1 = 10" },
+  { name: "AveragePooling — 2×2, stride 2", shape: "5×5×16", desc: "Spatial size shrinks: 32 → 28 → 14 → 10 → 5" },
+  { name: "Flatten", shape: "400", desc: "3D tensor → 1D vector: 5 × 5 × 16 = 400" },
+  { name: "Dense — 120 neurons, tanh", shape: "120", desc: "400 × 120 = 48,000 weights" },
+  { name: "Dense — 84 neurons, tanh", shape: "84", desc: "120 × 84 = 10,080 weights" },
+  { name: "Output — 10 neurons, softmax", shape: "10", desc: "One neuron per digit; 84 × 10 = 840 weights · ≈60,000 parameters in total" }
+];
+var step = -1;
+
+function buildLayers() {
+  var box = document.getElementById('layers');
+  box.innerHTML = '';
+  LAYERS.forEach(function (L, i) {
+    var d = document.createElement('div');
+    d.className = 'layer'; d.id = 'layer_' + i;
+    d.innerHTML = '<span class="lshape">' + L.shape + '</span>' +
+                  '<span class="lname">' + (i + 1) + '. ' + L.name + '</span>' +
+                  '<div class="ldesc">' + L.desc + '</div>';
+    box.appendChild(d);
+  });
+}
+function renderWalk() {
+  LAYERS.forEach(function (L, i) {
+    var el = document.getElementById('layer_' + i);
+    el.classList.toggle('on', i <= step);
+    el.classList.toggle('cur', i === step);
+  });
+  var msg = document.getElementById('stepMsg');
+  if (step < 0) msg.textContent = 'Press "Next layer" to walk through LeNet-5.';
+  else if (step < LAYERS.length - 1) msg.innerHTML = 'Layer ' + (step + 1) + ' of ' + LAYERS.length + ': <b>' + LAYERS[step].name + '</b> → ' + LAYERS[step].shape;
+  else msg.innerHTML = 'Done: <b>32×32 → 28×28×6 → 14×14×6 → 10×10×16 → 5×5×16 → 400 → 120 → 84 → 10</b>';
+}
+function stepOnce() { if (step < LAYERS.length - 1) step++; renderWalk(); }
+function walkAll() { step = LAYERS.length - 1; renderWalk(); }
+function resetWalk() { step = -1; renderWalk(); }
+
+// ---------- Part 2: calculator ----------
+function fmt(x) { return x.toLocaleString('en-US'); }
+function calcUpdate() {
+  var input = +document.getElementById('inp').value;
+  var k = +document.getElementById('kern').value;
+  var p = +document.getElementById('pool').value;
+  var f1 = +document.getElementById('f1').value;
+  var f2 = +document.getElementById('f2').value;
+  document.getElementById('inVal').textContent = input;
+  document.getElementById('kVal').textContent = k;
+  document.getElementById('pVal').textContent = p;
+  document.getElementById('f1Val').textContent = f1;
+  document.getElementById('f2Val').textContent = f2;
+  var r = lenetWalk(input, k, p, f1, f2);
+  document.getElementById('cPath').textContent =
+    input + ' → ' + r.c1 + '×' + r.c1 + '×' + f1 + ' → ' + r.p1 + '×' + r.p1 + '×' + f1 +
+    ' → ' + r.c2 + '×' + r.c2 + '×' + f2 + ' → ' + r.p2 + '×' + r.p2 + '×' + f2 + ' → ' + r.flat;
+  document.getElementById('cFlat').textContent = r.p2 + ' × ' + r.p2 + ' × ' + f2 + ' = ' + fmt(r.flat);
+  document.getElementById('cW1').textContent = fmt(r.flat) + ' × 120 = ' + fmt(r.w1);
+  document.getElementById('cW2').textContent = '120 × 84 = ' + fmt(r.w2);
+  document.getElementById('cW3').textContent = '84 × 10 = ' + fmt(r.w3);
+  var tot = r.w1 + r.w2 + r.w3;
+  document.getElementById('cTot').textContent = fmt(tot);
+  var pct = tot > 0 ? Math.round(r.w1 / tot * 100) : 0;
+  document.getElementById('cBar').style.width = pct + '%';
+  document.getElementById('cPct').textContent = pct + '%';
+}
+function calcPreset(input, k, p, f1, f2) {
+  document.getElementById('inp').value = input;
+  document.getElementById('kern').value = k;
+  document.getElementById('pool').value = p;
+  document.getElementById('f1').value = f1;
+  document.getElementById('f2').value = f2;
+  calcUpdate();
+}
+
+buildLayers();
+renderWalk();
+calcUpdate();
+</script>
+</body>
+</html>

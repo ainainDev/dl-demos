@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 50 — Data Augmentation Playground</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--bd:#1e293b}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt);padding:20px}
+  .wrap{max-width:1060px;margin:0 auto}
+  h1{font-size:24px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 18px;line-height:1.5}
+  .grid{display:grid;grid-template-columns:320px 1fr;gap:16px}
+  @media(max-width:820px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--bd);border-radius:14px;padding:16px}
+  .card h2{font-size:15px;margin:0 0 12px}
+  label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
+  label b{color:var(--txt)}
+  input[type=range]{width:100%}
+  .val{float:right;color:var(--acc);font-weight:700}
+  select,button{background:#111c33;color:var(--txt);border:1px solid #334155;border-radius:9px;padding:9px 12px;font-size:14px;cursor:pointer}
+  button.primary{background:var(--acc);color:#06202f;border-color:var(--acc);font-weight:700;width:100%;margin-top:14px}
+  button.ghost{width:100%;margin-top:8px}
+  .row{display:flex;gap:8px;align-items:center}
+  .toggle{display:flex;background:#111c33;border:1px solid #334155;border-radius:10px;overflow:hidden;margin-bottom:6px}
+  .toggle button{flex:1;border:0;border-radius:0;background:transparent}
+  .toggle button.on{background:var(--acc);color:#06202f;font-weight:700}
+  .note{font-size:13px;color:var(--mut);line-height:1.55;margin-top:10px}
+  .note b{color:var(--warn)}
+  canvas{width:100%;height:auto;background:#0e2a47;border-radius:10px;border:1px solid #1e3a5f;display:block}
+  .code{background:#020617;border:1px solid var(--bd);border-radius:10px;padding:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word;color:#a5f3fc;margin-top:12px}
+  .gallery{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:12px}
+  @media(max-width:640px){.gallery{grid-template-columns:repeat(2,1fr)}}
+  .gitem{background:#0e2a47;border:1px solid #1e3a5f;border-radius:10px;padding:6px;text-align:center}
+  .gitem canvas{border:0;background:transparent}
+  .gitem span{font-size:11px;color:var(--mut);display:block;margin-top:4px}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+  .stat{background:#111c33;border:1px solid #334155;border-radius:10px;padding:10px;text-align:center}
+  .stat b{font-size:20px;display:block}
+  .stat span{font-size:12px;color:var(--mut)}
+  .chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--txt);margin-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 50 — Data Augmentation Playground</h1>
+  <p class="sub">One image becomes many training examples. Move the sliders to match the video's <b>ImageDataGenerator</b> settings — <b>rotation_range=20</b>, <b>zoom/shear/shift 0.2</b>, <b>horizontal_flip=True</b> — then generate 10 images, just like the single-image demo (<b>210×210</b>, <b>batch_size=1</b>). Switch to <b>Validation</b> to see why test data only gets <b>rescale</b>.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Generator settings</h2>
+      <div class="toggle" role="tablist" aria-label="Generator mode">
+        <button id="btnTrain" class="on" type="button">Training generator</button>
+        <button id="btnVal" type="button">Validation generator</button>
+      </div>
+      <p class="note" id="modeNote">Training: full augmentation + rescale. Each epoch sees freshly transformed images — the originals are never used directly.</p>
+
+      <div id="augControls">
+        <label>rotation_range <span class="val" id="vRot">20°</span></label>
+        <input type="range" id="rot" min="0" max="40" step="1" value="20">
+        <label>zoom_range <span class="val" id="vZoom">0.20</span></label>
+        <input type="range" id="zoom" min="0" max="0.4" step="0.01" value="0.2">
+        <label>width_shift_range <span class="val" id="vWs">0.20</span></label>
+        <input type="range" id="ws" min="0" max="0.4" step="0.01" value="0.2">
+        <label>height_shift_range <span class="val" id="vHs">0.20</span></label>
+        <input type="range" id="hs" min="0" max="0.4" step="0.01" value="0.2">
+        <label>shear_range <span class="val" id="vShear">0.20</span></label>
+        <input type="range" id="shear" min="0" max="0.4" step="0.01" value="0.2">
+        <label class="chk"><input type="checkbox" id="flip" checked> horizontal_flip = True</label>
+        <label>fill_mode</label>
+        <select id="fill" style="width:100%">
+          <option value="nearest" selected>nearest — copy neighbouring pixels (video)</option>
+          <option value="reflect">reflect — mirror at the edge</option>
+          <option value="constant">constant — fill with black</option>
+        </select>
+      </div>
+
+      <button class="primary" id="btnGen" type="button">Generate 10 images</button>
+      <button class="ghost" id="btnRandom" type="button">Random preview</button>
+      <button class="ghost" id="btnReset" type="button">Reset to video settings</button>
+      <p class="note"><b>Vertical flip is deliberately NOT used</b> — an upside-down cat is unrealistic. Choose transformations that keep images realistic.</p>
+      <div class="code" id="codeBox"></div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Live preview (illustrative cat)</h2>
+        <canvas id="main" width="640" height="420"></canvas>
+        <p class="note" id="previewNote">Preview shows one random sample from the current ranges. Actual Keras sampling is random per image.</p>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>Generated batch — 10 images from 1 original</h2>
+        <div class="gallery" id="gallery"></div>
+        <div class="stats">
+          <div class="stat"><b style="color:var(--bad)">~58%</b><span>Val acc without augmentation</span></div>
+          <div class="stat"><b style="color:var(--acc)">~69%</b><span>Val acc with augmentation</span></div>
+          <div class="stat"><b style="color:var(--good)">~74%</b><span>With longer training</span></div>
+        </div>
+        <p class="note">Small dataset from the video: train ~1,036 (518+518), validation 1,000 (500+500), target 150×150, batch 16. Epoch counts are unclear in the captions — accuracies are as stated in the video.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+function clamp(v, lo, hi){ return Math.min(hi, Math.max(lo, v)); }
+function randRange(range){ return (Math.random()*2 - 1) * range; } // uniform in [-range, +range]
+function sampleParams(cfg){
+  // Mirrors ImageDataGenerator semantics: each transform sampled uniformly in its range.
+  return {
+    thetaDeg: randRange(cfg.rotationRange),          // |theta| <= rotation_range
+    zoom: 1 + randRange(cfg.zoomRange),              // factor in [1-z, 1+z]
+    txFrac: randRange(cfg.widthShift),               // fraction of width
+    tyFrac: randRange(cfg.heightShift),              // fraction of height
+    shear: randRange(cfg.shearRange),                // shear amount (radians-ish in Keras; here as tan factor)
+    flip: cfg.horizontalFlip ? (Math.random() < 0.5) : false
+  };
+}
+function drawCat(ctx, W, H){
+  // Illustrative cat on a patterned background so shifts/fill are visible.
+  ctx.fillStyle = "#0e2a47"; ctx.fillRect(0,0,W,H);
+  // background grid dots
+  ctx.fillStyle = "rgba(56,189,248,0.25)";
+  for(let x=20;x<W;x+=40){ for(let y=20;y<H;y+=40){ ctx.beginPath(); ctx.arc(x,y,2.5,0,Math.PI*2); ctx.fill(); } }
+  const cx = W/2, cy = H/2;
+  // tail
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 16; ctx.lineCap="round";
+  ctx.beginPath(); ctx.moveTo(cx+70, cy+30); ctx.quadraticCurveTo(cx+120, cy+10, cx+115, cy-45); ctx.stroke();
+  // body
+  ctx.fillStyle = "#38bdf8";
+  ctx.beginPath(); ctx.ellipse(cx, cy+45, 95, 55, 0, 0, Math.PI*2); ctx.fill();
+  // head
+  ctx.beginPath(); ctx.ellipse(cx, cy-25, 55, 50, 0, 0, Math.PI*2); ctx.fill();
+  // ears
+  ctx.beginPath(); ctx.moveTo(cx-45, cy-60); ctx.lineTo(cx-30, cy-95); ctx.lineTo(cx-12, cy-62); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(cx+12, cy-62); ctx.lineTo(cx+30, cy-95); ctx.lineTo(cx+45, cy-60); ctx.closePath(); ctx.fill();
+  // eyes looking left (spurious feature demo)
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath(); ctx.ellipse(cx-20, cy-28, 6, 8, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx+4, cy-28, 6, 8, 0, 0, Math.PI*2); ctx.fill();
+  // nose
+  ctx.fillStyle = "#f43f5e";
+  ctx.beginPath(); ctx.moveTo(cx-14, cy-8); ctx.lineTo(cx-2, cy-8); ctx.lineTo(cx-8, cy+2); ctx.closePath(); ctx.fill();
+  // label
+  ctx.fillStyle = "rgba(226,232,240,0.85)"; ctx.font = "600 14px system-ui";
+  ctx.textAlign = "center"; ctx.fillText("CAT (looking left)", cx, H-14);
+}
+function renderTransformed(canvas, params, fillMode){
+  const W = canvas.width, H = canvas.height;
+  const ctx = canvas.getContext("2d");
+  // offscreen original
+  const off = document.createElement("canvas"); off.width=W; off.height=H;
+  drawCat(off.getContext("2d"), W, H);
+  ctx.clearRect(0,0,W,H);
+  // fill background first (edge fill approximation)
+  if(fillMode === "constant"){ ctx.fillStyle = "#000000"; ctx.fillRect(0,0,W,H); }
+  else if(fillMode === "nearest"){ ctx.fillStyle = "#0e2a47"; ctx.fillRect(0,0,W,H); }
+  else if(fillMode === "reflect"){ ctx.fillStyle = "#0e2a47"; ctx.fillRect(0,0,W,H); }
+  ctx.save();
+  ctx.translate(W/2 + params.txFrac*W, H/2 + params.tyFrac*H);
+  ctx.rotate(params.thetaDeg * Math.PI/180);
+  ctx.transform(1, 0, params.shear, 1, 0, 0); // shear x by y
+  ctx.scale(params.zoom * (params.flip ? -1 : 1), params.zoom);
+  ctx.drawImage(off, -W/2, -H/2, W, H);
+  ctx.restore();
+  // reflect: mirror strips at left/right edges to hint the mode
+  if(fillMode === "reflect"){
+    ctx.save(); ctx.globalAlpha = 0.55;
+    ctx.translate(24, 0); ctx.scale(-1, 1); ctx.drawImage(canvas, 0, 0, 24, H, -24, 0, 24, H);
+    ctx.restore();
+    ctx.save(); ctx.globalAlpha = 0.55;
+    ctx.translate(W-24, 0); ctx.scale(-1, 1); ctx.drawImage(canvas, W-24, 0, 24, H, -24, 0, 24, H);
+    ctx.restore();
+  }
+  if(fillMode === "nearest"){
+    ctx.save(); ctx.globalAlpha = 0.8; ctx.fillStyle="#123a63";
+    ctx.fillRect(0,0,10,H); ctx.fillRect(W-10,0,10,H); ctx.fillRect(0,0,W,8); ctx.fillRect(0,H-8,W,8);
+    ctx.restore();
+  }
+}
+function readCfg(){
+  return {
+    rotationRange: parseFloat(document.getElementById("rot").value),
+    zoomRange: parseFloat(document.getElementById("zoom").value),
+    widthShift: parseFloat(document.getElementById("ws").value),
+    heightShift: parseFloat(document.getElementById("hs").value),
+    shearRange: parseFloat(document.getElementById("shear").value),
+    horizontalFlip: document.getElementById("flip").checked,
+    fillMode: document.getElementById("fill").value
+  };
+}
+let mode = "train";
+function updateLabels(){
+  document.getElementById("vRot").textContent = document.getElementById("rot").value + "°";
+  document.getElementById("vZoom").textContent = parseFloat(document.getElementById("zoom").value).toFixed(2);
+  document.getElementById("vWs").textContent = parseFloat(document.getElementById("ws").value).toFixed(2);
+  document.getElementById("vHs").textContent = parseFloat(document.getElementById("hs").value).toFixed(2);
+  document.getElementById("vShear").textContent = parseFloat(document.getElementById("shear").value).toFixed(2);
+  const c = readCfg();
+  const code = mode === "train"
+    ? "train_datagen = ImageDataGenerator(\n  rescale=1./255,\n  rotation_range=" + c.rotationRange + ",\n  width_shift_range=" + c.widthShift.toFixed(2) + ",\n  height_shift_range=" + c.heightShift.toFixed(2) + ",\n  shear_range=" + c.shearRange.toFixed(2) + ",\n  zoom_range=" + c.zoomRange.toFixed(2) + ",\n  horizontal_flip=" + (c.horizontalFlip ? "True" : "False") + ",\n  fill_mode='" + c.fillMode + "')\n\ntrain_generator = train_datagen.flow_from_directory(\n  'data/train', target_size=(150,150),\n  batch_size=16, class_mode='binary')"
+    : "test_datagen = ImageDataGenerator(rescale=1./255)\n# validation: ONLY rescale, no augmentation\n# x_norm = x / 255  ->  [0, 1]\n\nvalidation_generator = test_datagen.flow_from_directory(\n  'data/validation', target_size=(150,150),\n  batch_size=16, class_mode='binary')";
+  document.getElementById("codeBox").textContent = code;
+}
+function preview(){
+  const main = document.getElementById("main");
+  if(mode === "val"){
+    const ctx = main.getContext("2d");
+    drawCat(ctx, main.width, main.height);
+    document.getElementById("previewNote").textContent = "Validation mode: rescale only (x/255). No rotation, zoom, shift, shear or flip — you never tamper with the data you evaluate on.";
+    return;
+  }
+  const c = readCfg();
+  const p = sampleParams(c);
+  renderTransformed(main, p, c.fillMode);
+  document.getElementById("previewNote").textContent =
+    "Sampled: θ=" + p.thetaDeg.toFixed(1) + "°, zoom×" + p.zoom.toFixed(2) +
+    ", shift (" + (p.txFrac*100).toFixed(0) + "%, " + (p.tyFrac*100).toFixed(0) + "%), shear " + p.shear.toFixed(2) +
+    ", flip=" + (p.flip ? "yes" : "no") + ", fill_mode='" + c.fillMode + "'.";
+}
+function generate10(){
+  const g = document.getElementById("gallery");
+  g.innerHTML = "";
+  const c = readCfg();
+  for(let i=0;i<10;i++){
+    const div = document.createElement("div"); div.className = "gitem";
+    const cv = document.createElement("canvas"); cv.width = 220; cv.height = 150;
+    const span = document.createElement("span");
+    if(mode === "val"){
+      drawCat(cv.getContext("2d"), cv.width, cv.height);
+      span.textContent = "#" + (i+1) + " rescale only";
+    } else {
+      const p = sampleParams(c);
+      renderTransformed(cv, p, c.fillMode);
+      span.textContent = "#" + (i+1) + " θ" + p.thetaDeg.toFixed(0) + "° z×" + p.zoom.toFixed(2) + (p.flip ? " flip" : "");
+    }
+    div.appendChild(cv); div.appendChild(span); g.appendChild(div);
+  }
+  preview();
+}
+function setMode(m){
+  mode = m;
+  document.getElementById("btnTrain").classList.toggle("on", m==="train");
+  document.getElementById("btnVal").classList.toggle("on", m==="val");
+  document.getElementById("augControls").style.opacity = m==="val" ? "0.45" : "1";
+  document.getElementById("modeNote").textContent = m==="train"
+    ? "Training: full augmentation + rescale. Each epoch sees freshly transformed images — the originals are never used directly."
+    : "Validation: rescale only. Never augment test/validation data — transformations are applied only to the training generator.";
+  updateLabels(); generate10();
+}
+document.getElementById("btnTrain").addEventListener("click", function(){ setMode("train"); });
+document.getElementById("btnVal").addEventListener("click", function(){ setMode("val"); });
+document.getElementById("btnGen").addEventListener("click", generate10);
+document.getElementById("btnRandom").addEventListener("click", preview);
+document.getElementById("btnReset").addEventListener("click", function(){
+  document.getElementById("rot").value = 20;
+  document.getElementById("zoom").value = 0.2;
+  document.getElementById("ws").value = 0.2;
+  document.getElementById("hs").value = 0.2;
+  document.getElementById("shear").value = 0.2;
+  document.getElementById("flip").checked = true;
+  document.getElementById("fill").value = "nearest";
+  setMode("train");
+});
+["rot","zoom","ws","hs","shear","flip","fill"].forEach(function(id){
+  document.getElementById(id).addEventListener("input", function(){ updateLabels(); preview(); });
+  document.getElementById(id).addEventListener("change", function(){ updateLabels(); preview(); });
+});
+updateLabels(); generate10();
+</script>
+</body>
+</html>

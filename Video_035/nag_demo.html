@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Momentum vs NAG — Day 35</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:#0f172a; color:#e2e8f0; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:#94a3b8; margin:0 0 12px; font-size:13px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; }
+  .panel { background:#0b1220; border:1px solid #1e293b; border-radius:10px; padding:12px; flex:1; min-width:280px; }
+  canvas { width:100%; height:320px; display:block; }
+  label { font-size:12px; color:#94a3b8; display:block; margin-top:8px; }
+  input[type=range] { width:100%; }
+  .val { color:#38bdf8; font-weight:bold; }
+  button { background:#38bdf8; color:#0f172a; border:none; border-radius:8px; padding:8px 14px; font-weight:bold; cursor:pointer; margin-right:8px; margin-top:8px; }
+  button.alt { background:#1e293b; color:#e2e8f0; }
+  .stat { font-size:13px; margin-top:6px; }
+  .mom { color:#f43f5e; } .nag { color:#4ade80; } .la { color:#fbbf24; }
+  code { background:#1e293b; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<h1>Momentum vs NAG — the look-ahead trick</h1>
+<p class="sub">Same start, same β and α. Momentum takes the gradient at the <b>current</b> point; NAG takes it at the <b>look-ahead</b> point <code>w − β·V</code>. Watch the U-turns shrink.</p>
+<div class="row">
+  <div class="panel">
+    <canvas id="cv" width="640" height="320"></canvas>
+    <div class="stat">Epoch: <span class="val" id="ep">0</span> &nbsp; <span class="mom">● Momentum</span> <span class="nag">● NAG</span> <span class="la">■ look-ahead</span></div>
+    <div class="stat" id="msg"></div>
+  </div>
+  <div class="panel" style="max-width:320px">
+    <label>β (momentum / decay factor): <span class="val" id="bv">0.90</span></label>
+    <input type="range" id="beta" min="0" max="0.99" step="0.01" value="0.9">
+    <label>α (learning rate): <span class="val" id="av">0.10</span></label>
+    <input type="range" id="alpha" min="0.01" max="0.3" step="0.01" value="0.1">
+    <button id="run">▶ Run race</button>
+    <button id="step" class="alt">Step</button>
+    <button id="reset" class="alt">Reset</button>
+    <p class="sub" style="margin-top:12px">Loss curve: L(w) = 0.5·(w − 0)², gradient ∇L(w) = w.<br><br>
+    <b>Momentum:</b> V = β·V + α·∇L(w), then w = w − V.<br>
+    <b>NAG:</b> look-ahead = w − β·V; V = β·V + α·∇L(look-ahead); w = w − V.</p>
+  </div>
+</div>
+<script>
+"use strict";
+function grad(w){ return w; } // L(w)=0.5 w^2
+function loss(w){ return 0.5*w*w; }
+function momentumStep(w, v, beta, alpha){
+  var vNew = beta*v + alpha*grad(w);
+  return { w: w - vNew, v: vNew, la: null };
+}
+function nagStep(w, v, beta, alpha){
+  var la = w - beta*v;
+  var vNew = beta*v + alpha*grad(la);
+  return { w: w - vNew, v: vNew, la: la };
+}
+// expose for node spot-check
+if (typeof module !== "undefined") { module.exports = { grad:grad, loss:loss, momentumStep:momentumStep, nagStep:nagStep }; }
+if (typeof document !== "undefined") {
+  var cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+  var st = null, timer = null;
+  function params(){ return { beta: parseFloat(document.getElementById("beta").value), alpha: parseFloat(document.getElementById("alpha").value) }; }
+  function reset(){
+    st = { ep:0, m:{w:-2.6,v:0}, n:{w:-2.6,v:0,la:null}, tm:[], tn:[] };
+    document.getElementById("ep").textContent = "0";
+    document.getElementById("msg").textContent = "";
+    draw();
+  }
+  function toXY(w){
+    var x = (w + 3) / 6 * cv.width;
+    var y = cv.height - 30 - loss(w) / 5 * (cv.height - 60);
+    return {x:x, y:y};
+  }
+  function draw(){
+    ctx.clearRect(0,0,cv.width,cv.height);
+    ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.beginPath();
+    for (var w=-3; w<=3; w+=0.05){ var p=toXY(w); if(w===-3) ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); }
+    ctx.stroke();
+    // minimum
+    var m0 = toXY(0); ctx.fillStyle="#4ade80"; ctx.beginPath(); ctx.arc(m0.x,m0.y,5,0,7); ctx.fill();
+    // trails
+    ctx.lineWidth=1.5;
+    ctx.strokeStyle="rgba(244,63,94,0.5)"; ctx.beginPath();
+    st.tm.forEach(function(w,i){ var p=toXY(w); if(i===0) ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); }); ctx.stroke();
+    ctx.strokeStyle="rgba(74,222,128,0.5)"; ctx.beginPath();
+    st.tn.forEach(function(w,i){ var p=toXY(w); if(i===0) ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); }); ctx.stroke();
+    // look-ahead
+    if (st.n.la !== null){ var lp=toXY(st.n.la); ctx.fillStyle="#fbbf24"; ctx.fillRect(lp.x-5,lp.y-5,10,10); }
+    // balls
+    var pm=toXY(st.m.w); ctx.fillStyle="#f43f5e"; ctx.beginPath(); ctx.arc(pm.x,pm.y,8,0,7); ctx.fill();
+    var pn=toXY(st.n.w); ctx.fillStyle="#4ade80"; ctx.beginPath(); ctx.arc(pn.x,pn.y,8,0,7); ctx.fill();
+    ctx.fillStyle="#e2e8f0"; ctx.font="12px sans-serif";
+    ctx.fillText("minimum", m0.x+8, m0.y);
+  }
+  function stepOnce(){
+    var p = params();
+    var rm = momentumStep(st.m.w, st.m.v, p.beta, p.alpha);
+    var rn = nagStep(st.n.w, st.n.v, p.beta, p.alpha);
+    st.m = rm; st.n = rn; st.ep++;
+    st.tm.push(rm.w); st.tn.push(rn.w);
+    document.getElementById("ep").textContent = st.ep;
+    if (Math.abs(st.n.w) < 0.01 && Math.abs(st.m.w) >= 0.01) document.getElementById("msg").textContent = "NAG settled first — its look-ahead gradient already pointed back, so the U-turns stayed small.";
+    draw();
+    if (st.ep >= 60 && timer){ clearInterval(timer); timer=null; document.getElementById("run").textContent="▶ Run race"; }
+  }
+  document.getElementById("step").onclick = stepOnce;
+  document.getElementById("reset").onclick = function(){ if(timer){clearInterval(timer);timer=null;} reset(); };
+  document.getElementById("run").onclick = function(){
+    if (timer){ clearInterval(timer); timer=null; this.textContent="▶ Run race"; return; }
+    reset(); this.textContent="⏸ Pause";
+    timer = setInterval(stepOnce, 220);
+  };
+  document.getElementById("beta").oninput = function(){ document.getElementById("bv").textContent = parseFloat(this.value).toFixed(2); };
+  document.getElementById("alpha").oninput = function(){ document.getElementById("av").textContent = parseFloat(this.value).toFixed(2); };
+  reset();
+}
+</script>
+</body>
+</html>

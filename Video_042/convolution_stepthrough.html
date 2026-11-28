@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 42 — The Convolution Operation, Step by Step</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #0b1220; --text: #e2e8f0; --mut: #94a3b8;
+    --accent: #38bdf8; --good: #4ade80; --bad: #f43f5e; --warn: #fbbf24;
+    --line: #334155;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 18px 40px; }
+  h1 { font-size: 1.55rem; margin: 0 0 6px; }
+  .sub { color: var(--mut); margin: 0 0 18px; line-height: 1.5; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .card h2 { font-size: 1rem; margin: 0 0 10px; color: var(--accent); }
+  .card p { color: var(--mut); font-size: 0.9rem; line-height: 1.5; margin: 10px 0 0; }
+  table.cells { border-collapse: collapse; margin: 0 auto; }
+  table.cells td { width: 46px; height: 46px; text-align: center; vertical-align: middle;
+                   border: 1px solid var(--line); font-weight: 700; font-size: 0.95rem; }
+  td.win { outline: 3px solid var(--warn); outline-offset: -3px; }
+  td.empty { color: #475569; font-weight: 400; }
+  td.current { outline: 3px solid var(--accent); outline-offset: -3px; }
+  .sumline { text-align: center; font-size: 1.05rem; margin-top: 12px; }
+  .sumline b { color: var(--warn); }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 6px; }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--accent);
+           border-radius: 8px; padding: 8px 16px; font-size: 0.95rem; cursor: pointer; }
+  button:hover { background: #12233f; }
+  button.primary { background: var(--accent); color: #082f49; font-weight: 700; border-color: var(--accent); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .stepinfo { color: var(--mut); font-size: 0.95rem; }
+  .toggles { display: flex; flex-wrap: wrap; gap: 18px; margin: 8px 0 0; color: var(--mut); font-size: 0.95rem; }
+  .toggles label { cursor: pointer; }
+  .calc { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .calc input { width: 80px; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
+                background: var(--bg); color: var(--text); font-size: 1rem; }
+  .calc .out { font-size: 1.15rem; font-weight: 700; color: var(--good); }
+  .formula { font-family: Georgia, serif; font-style: italic; }
+  .note { color: var(--mut); font-size: 0.88rem; line-height: 1.55; margin-top: 14px; }
+  .pos { color: var(--good); } .neg { color: var(--bad); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 42 — The Convolution Operation, Step by Step</h1>
+  <p class="sub">A 6×6 image (black on top, white below — one horizontal edge) meets a 3×3
+     horizontal-edge filter. At each step the filter multiplies element-wise with the patch
+     underneath and the products are added up. That sum is one number of the 4×4 feature map.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Image — 6×6 (0 = black, 255 = white)</h2>
+      <table class="cells" id="imgTable"></table>
+      <p>The yellow window is the 3×3 patch currently under the filter.</p>
+    </div>
+    <div class="card">
+      <h2>Filter (kernel) — 3×3</h2>
+      <table class="cells" id="kerTable"></table>
+      <p>Horizontal-edge detector: −1 row, 0 row, +1 row. In a real CNN these values are
+         learned by backpropagation, not hand-drawn.</p>
+    </div>
+    <div class="card">
+      <h2>Element-wise products — patch × filter</h2>
+      <table class="cells" id="prodTable"></table>
+      <div class="sumline" id="sumLine"></div>
+      <p>Sum of all 9 products = one feature-map value. Raw sums are shown
+         (0/255 pixels), so the boundary rows give 3 × 255 = 765.</p>
+    </div>
+    <div class="card">
+      <h2>Feature map — 4×4 (6 − 3 + 1 = 4)</h2>
+      <table class="cells" id="mapTable"></table>
+      <p>Zeros top and bottom, high values in the middle — exactly where the
+         horizontal edge sits.</p>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="prevBtn">← Prev</button>
+    <button id="nextBtn" class="primary">Next step →</button>
+    <button id="playBtn">▶ Play all</button>
+    <button id="resetBtn">Reset</button>
+    <span class="stepinfo" id="stepInfo"></span>
+  </div>
+  <div class="toggles">
+    <label><input type="checkbox" id="reluToggle"> ReLU (negatives → 0)</label>
+    <label><input type="checkbox" id="invertToggle"> Invert image (white on top)</label>
+    <label><input type="checkbox" id="normToggle"> Normalize sums (÷ 255)</label>
+  </div>
+
+  <div class="card" style="margin-top:20px;">
+    <h2>Output-size calculator — <span class="formula">(n − m + 1) × (n − m + 1)</span></h2>
+    <div class="calc">
+      <label>Image size n <input type="number" id="nInput" value="6" min="1"></label>
+      <label>Filter size m <input type="number" id="mInput" value="3" min="1"></label>
+      <span class="out" id="calcOut"></span>
+      <button id="presetA">Preset: 6, 3 → 4</button>
+      <button id="presetB">Preset: 28, 3 → 26</button>
+    </div>
+    <p class="note">An n×n image with an m×m filter gives an (n − m + 1) × (n − m + 1) feature map.
+       Try the MNIST preset: a 28×28 digit with a 3×3 filter gives a 26×26 map.</p>
+  </div>
+
+  <p class="note">Tip: switch on <b>Invert image</b> to flip the edge (white above, black below) —
+     the boundary sums turn negative (−765), and then the <b>ReLU</b> toggle zeroes them out,
+     keeping only the edges the filter was looking for. In the video's MNIST visualizer,
+     positives showed in red and negatives in blue before ReLU cleaned the map up.</p>
+</div>
+
+<script>
+"use strict";
+// ---------- pure computation (also exercised by the Node self-check) ----------
+var BASE_IMAGE = [
+  [0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0],
+  [255, 255, 255, 255, 255, 255],
+  [255, 255, 255, 255, 255, 255],
+  [255, 255, 255, 255, 255, 255]
+];
+var KERNEL = [[-1, -1, -1], [0, 0, 0], [1, 1, 1]];
+
+function outputSize(n, m) { return n - m + 1; }
+
+function invertImage(img) {
+  return img.map(function (row) { return row.map(function (v) { return 255 - v; }); });
+}
+
+// Sum at top-left corner (i, j): element-wise multiply the 3x3 patch, add all 9 products.
+function convolveAt(img, ker, i, j) {
+  var s = 0;
+  for (var a = 0; a < ker.length; a++)
+    for (var b = 0; b < ker[a].length; b++)
+      s += img[i + a][j + b] * ker[a][b];
+  return s;
+}
+
+function fullMap(img, ker) {
+  var n = img.length, m = ker.length, o = outputSize(n, m), out = [];
+  for (var i = 0; i < o; i++) {
+    var row = [];
+    for (var j = 0; j < o; j++) row.push(convolveAt(img, ker, i, j));
+    out.push(row);
+  }
+  return out;
+}
+
+function applyRelu(map) {
+  return map.map(function (row) { return row.map(function (v) { return Math.max(v, 0); }); });
+}
+
+// ---------- browser UI (skipped under Node) ----------
+if (typeof document !== "undefined") {
+  var step = 0;               // 0..16; step k means k positions computed
+  var timer = null;
+  var TOTAL = 16;
+
+  function el(id) { return document.getElementById(id); }
+  function currentImage() { return el("invertToggle").checked ? invertImage(BASE_IMAGE) : BASE_IMAGE; }
+  function display(v) {
+    var x = el("normToggle").checked ? v / 255 : v;
+    return Number.isInteger(x) ? String(x) : x.toFixed(2);
+  }
+  function shade(v, max) {  // grayscale cell background like the figures
+    var t = Math.max(0, Math.min(1, Math.abs(v) / max));
+    var g = Math.round(20 + t * 235);
+    return "rgb(" + g + "," + g + "," + g + ")";
+  }
+  function ink(v, max) { return Math.abs(v) / max > 0.45 ? "#0f172a" : "#e2e8f0"; }
+
+  function render() {
+    var img = currentImage();
+    var map = fullMap(img, KERNEL);
+    if (el("reluToggle").checked) map = applyRelu(map);
+    var done = step;  // positions 0..step-1 are filled
+    var curI = Math.min(3, Math.floor(Math.max(0, step - 1) / 4));
+    var curJ = Math.max(0, step - 1) % 4;
+
+    // image table with window on the last computed position
+    var html = "";
+    for (var i = 0; i < 6; i++) {
+      html += "<tr>";
+      for (var j = 0; j < 6; j++) {
+        var inWin = step > 0 && i >= curI && i < curI + 3 && j >= curJ && j < curJ + 3;
+        html += '<td class="' + (inWin ? "win" : "") + '" style="background:' + shade(img[i][j], 255) +
+                ";color:" + ink(img[i][j], 255) + '">' + img[i][j] + "</td>";
+      }
+      html += "</tr>";
+    }
+    el("imgTable").innerHTML = html;
+
+    // kernel table
+    html = "";
+    for (var a = 0; a < 3; a++) {
+      html += "<tr>";
+      for (var b = 0; b < 3; b++) {
+        var kv = KERNEL[a][b];
+        var bg = kv < 0 ? "#262626" : (kv > 0 ? "#d9d9d9" : "#808080");
+        html += '<td style="background:' + bg + ";color:" + (kv > 0 ? "#0f172a" : "#e2e8f0") + '">' + kv + "</td>";
+      }
+      html += "</tr>";
+    }
+    el("kerTable").innerHTML = html;
+
+    // products + sum for the last computed position
+    if (step === 0) {
+      el("prodTable").innerHTML = "<tr><td class='empty' colspan='3'>Press “Next step” to place the filter.</td></tr>";
+      el("sumLine").textContent = "";
+    } else {
+      var s = 0; html = "";
+      for (var a2 = 0; a2 < 3; a2++) {
+        html += "<tr>";
+        for (var b2 = 0; b2 < 3; b2++) {
+          var p = img[curI + a2][curJ + b2] * KERNEL[a2][b2];
+          s += p;
+          html += '<td style="background:' + shade(p, 255) + ";color:" + ink(p, 255) + '">' + display(p) + "</td>";
+        }
+        html += "</tr>";
+      }
+      el("prodTable").innerHTML = html;
+      var shown = el("reluToggle").checked ? Math.max(s, 0) : s;
+      el("sumLine").innerHTML = "Sum = <b>" + display(s) + "</b>" +
+        (el("reluToggle").checked && s < 0 ? " → ReLU → <b>0</b>" : "") +
+        " → feature map [" + curI + "][" + curJ + "] = <b>" + display(shown) + "</b>";
+    }
+
+    // feature map, filled up to `done` positions
+    html = "";
+    for (var r = 0; r < 4; r++) {
+      html += "<tr>";
+      for (var c = 0; c < 4; c++) {
+        var idx = r * 4 + c;
+        if (idx < done) {
+          var v = map[r][c];
+          var cls = idx === done - 1 ? "current" : "";
+          html += '<td class="' + cls + '" style="background:' + shade(v, 765) +
+                  ";color:" + ink(v, 765) + '">' + display(v) + "</td>";
+        } else {
+          html += '<td class="empty">·</td>';
+        }
+      }
+      html += "</tr>";
+    }
+    el("mapTable").innerHTML = html;
+
+    el("stepInfo").textContent = step === 0
+      ? "Step 0 of 16 — nothing computed yet."
+      : "Step " + step + " of 16 — filter top-left corner at (" + curI + ", " + curJ + ")" +
+        (step === TOTAL ? " — feature map complete." : "");
+    el("prevBtn").disabled = step === 0;
+    el("nextBtn").disabled = step === TOTAL;
+  }
+
+  function stopPlay() { if (timer) { clearInterval(timer); timer = null; el("playBtn").textContent = "▶ Play all"; } }
+
+  el("nextBtn").addEventListener("click", function () { stopPlay(); if (step < TOTAL) step++; render(); });
+  el("prevBtn").addEventListener("click", function () { stopPlay(); if (step > 0) step--; render(); });
+  el("resetBtn").addEventListener("click", function () { stopPlay(); step = 0; render(); });
+  el("playBtn").addEventListener("click", function () {
+    if (timer) { stopPlay(); return; }
+    if (step >= TOTAL) step = 0;
+    el("playBtn").textContent = "⏸ Pause";
+    timer = setInterval(function () {
+      step++;
+      if (step >= TOTAL) { step = TOTAL; stopPlay(); }
+      render();
+    }, 650);
+    render();
+  });
+  ["reluToggle", "invertToggle", "normToggle"].forEach(function (id) {
+    el(id).addEventListener("change", render);
+  });
+
+  // calculator
+  function calc() {
+    var n = parseInt(el("nInput").value, 10), m = parseInt(el("mInput").value, 10);
+    if (!n || !m || m > n) { el("calcOut").textContent = "filter must fit inside the image"; return; }
+    var o = outputSize(n, m);
+    el("calcOut").textContent = "→ " + o + " × " + o + " feature map  (" + n + " − " + m + " + 1 = " + o + ")";
+  }
+  el("nInput").addEventListener("input", calc);
+  el("mInput").addEventListener("input", calc);
+  el("presetA").addEventListener("click", function () { el("nInput").value = 6; el("mInput").value = 3; calc(); });
+  el("presetB").addEventListener("click", function () { el("nInput").value = 28; el("mInput").value = 3; calc(); });
+
+  render();
+  calc();
+}
+</script>
+</body>
+</html>

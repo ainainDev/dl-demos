@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 54 — Keras Functional API Topology Explorer</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0f172a; color: #e2e8f0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 22px; margin: 6px 0 4px; }
+  .sub { color: #94a3b8; font-size: 14px; margin: 0 0 16px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tabs button { background: #0b1220; color: #e2e8f0; border: 1px solid #334155; border-radius: 999px; padding: 8px 14px; cursor: pointer; font-size: 14px; }
+  .tabs button.active { background: #38bdf8; color: #082f49; border-color: #38bdf8; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: #0b1220; border: 1px solid #1e293b; border-radius: 14px; padding: 14px; }
+  .card h2 { font-size: 15px; margin: 0 0 10px; color: #38bdf8; }
+  pre { background: #020617; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; overflow: auto; font-size: 12.5px; line-height: 1.55; margin: 0; white-space: pre; }
+  .stats { font-size: 13px; line-height: 1.7; color: #cbd5e1; }
+  .stats b { color: #4ade80; }
+  .warn { color: #fbbf24; }
+  .note { font-size: 12.5px; color: #94a3b8; margin-top: 12px; line-height: 1.6; }
+  svg { width: 100%; height: auto; display: block; }
+  .legend { font-size: 12px; color: #94a3b8; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 Day 54 — Keras Functional API Topology Explorer</h1>
+  <p class="sub">Toggle between the three topologies from the video. The graph and the Keras code update together. Parameter counts are computed live from the layer sizes in the notes (illustrative — they follow the video's examples exactly).</p>
+
+  <div class="tabs" role="tablist">
+    <button id="tab-seq" class="active">Sequential (linear)</button>
+    <button id="tab-multi-out">Functional: multi-output</button>
+    <button id="tab-multi-in">Functional: multi-input + Concatenate</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2 id="graph-title">Graph</h2>
+      <div id="graph"></div>
+      <div class="legend">Blue = input / hidden · Green = output · Amber = Concatenate · Grey = linear chain</div>
+      <div class="stats" id="stats"></div>
+    </div>
+    <div class="card">
+      <h2>Keras code (from the video's examples)</h2>
+      <pre id="code"></pre>
+    </div>
+  </div>
+
+  <p class="note">How to read this: in the Sequential tab there is exactly one input and one output — it cannot branch. In the multi-output tab the same trunk (salary, height, marital status → two Dense-64 layers) splits into an <b>age</b> head (Dense 1, linear — regression) and a <b>place</b> head (Dense 1, sigmoid). In the multi-input tab two branches are joined by <b>Concatenate()</b>: branch sizes 4 + 4 give a combined vector of size 8, which feeds the shared head. The UTKFace version in the notes uses the same branching idea on a frozen VGG16 base with <b>loss={'age': 'mse', 'gender': 'binary_crossentropy'}</b> and <b>loss_weights</b>.</p>
+</div>
+
+<script>
+"use strict";
+
+// Dense params: in*out + out (weights + biases)
+function denseParams(inSize, outSize) { return inSize * outSize + outSize; }
+
+var CODE_SEQ = [
+  "from keras.models import Sequential",
+  "from keras.layers import Dense",
+  "",
+  "model = Sequential()",
+  "model.add(Dense(64, activation='relu', input_shape=(3,)))",
+  "model.add(Dense(64, activation='relu'))",
+  "model.add(Dense(1, activation='linear'))  # ONE output only",
+  "model.summary()"
+].join("\n");
+
+var CODE_MULTI_OUT = [
+  "from keras.models import Model",
+  "from keras.layers import Input, Dense",
+  "from keras.utils import plot_model",
+  "",
+  "# input: 3 tabular columns (salary, height, marital status)",
+  "inp = Input(shape=(3,))",
+  "hidden1 = Dense(64, activation='relu')(inp)",
+  "hidden2 = Dense(64, activation='relu')(hidden1)",
+  "",
+  "# branch 1: age (regression) — branch 2: place",
+  "out_age = Dense(1, activation='linear', name='age')(hidden2)",
+  "out_place = Dense(1, activation='sigmoid', name='place')(hidden2)",
+  "",
+  "model = Model(inputs=inp, outputs=[out_age, out_place])",
+  "model.summary()",
+  "plot_model(model, show_shapes=True)"
+].join("\n");
+
+var CODE_MULTI_IN = [
+  "from keras.models import Model",
+  "from keras.layers import Input, Dense, Concatenate",
+  "",
+  "input_a = Input(shape=(32,))",
+  "input_b = Input(shape=(16,))",
+  "x = Dense(64, activation='relu')(input_a)",
+  "x1 = Dense(4, activation='relu')(x)",
+  "y = Dense(64, activation='relu')(input_b)",
+  "y2 = Dense(4, activation='relu')(y)",
+  "",
+  "combined = Concatenate()([x1, y2])  # 4 + 4 = 8",
+  "z = Dense(64, activation='relu')(combined)",
+  "z1 = Dense(1, activation='sigmoid')(z)",
+  "",
+  "model = Model(inputs=[input_a, input_b], outputs=z1)"
+].join("\n");
+
+function node(x, y, w, h, label, sub, stroke) {
+  return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="10" fill="#1e293b" stroke="' + stroke + '" stroke-width="2"/>' +
+    '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 - 4) + '" fill="#e2e8f0" font-size="13" font-weight="bold" text-anchor="middle">' + label + '</text>' +
+    '<text x="' + (x + w / 2) + '" y="' + (y + h / 2 + 14) + '" fill="#94a3b8" font-size="10.5" text-anchor="middle">' + sub + '</text>';
+}
+function edge(x1, y1, x2, y2, color) {
+  return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="' + color + '" stroke-width="2" marker-end="url(#arr)"/>';
+}
+var DEFS = '<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#38bdf8"/></marker></defs>';
+
+function graphSeq() {
+  var s = '<svg viewBox="0 0 460 340" role="img" aria-label="Sequential linear graph">' + DEFS;
+  s += node(130, 10, 200, 52, "Input", "shape (3,)", "#94a3b8");
+  s += node(130, 100, 200, 52, "Dense 64", "relu", "#94a3b8");
+  s += node(130, 190, 200, 52, "Dense 64", "relu", "#94a3b8");
+  s += node(130, 280, 200, 52, "Output", "single prediction", "#f43f5e");
+  s += edge(230, 62, 230, 98, "#94a3b8") + edge(230, 152, 230, 188, "#94a3b8") + edge(230, 242, 230, 278, "#94a3b8");
+  return s + "</svg>";
+}
+function graphMultiOut() {
+  var s = '<svg viewBox="0 0 460 340" role="img" aria-label="Functional multi-output graph">' + DEFS;
+  s += node(130, 10, 200, 52, "Input", "shape (3,)", "#38bdf8");
+  s += node(130, 100, 200, 52, "hidden1 · Dense 64", "relu", "#38bdf8");
+  s += node(130, 190, 200, 52, "hidden2 · Dense 64", "relu", "#38bdf8");
+  s += node(20, 280, 200, 52, "age output", "Dense 1 · linear", "#4ade80");
+  s += node(240, 280, 200, 52, "place output", "Dense 1 · sigmoid", "#4ade80");
+  s += edge(230, 62, 230, 98, "#38bdf8") + edge(230, 152, 230, 188, "#38bdf8");
+  s += edge(190, 242, 120, 278, "#4ade80") + edge(270, 242, 340, 278, "#4ade80");
+  return s + "</svg>";
+}
+function graphMultiIn() {
+  var s = '<svg viewBox="0 0 460 360" role="img" aria-label="Functional multi-input graph">' + DEFS;
+  s += node(20, 10, 190, 52, "input_a", "shape (32,)", "#38bdf8");
+  s += node(250, 10, 190, 52, "input_b", "shape (16,)", "#38bdf8");
+  s += node(20, 95, 190, 52, "x · Dense 64", "relu", "#38bdf8");
+  s += node(250, 95, 190, 52, "y · Dense 64", "relu", "#38bdf8");
+  s += node(20, 180, 190, 52, "x1 · Dense 4", "relu", "#4ade80");
+  s += node(250, 180, 190, 52, "y2 · Dense 4", "relu", "#4ade80");
+  s += node(130, 260, 200, 52, "Concatenate()", "4 + 4 = 8", "#fbbf24");
+  s += edge(115, 62, 115, 93, "#38bdf8") + edge(345, 62, 345, 93, "#38bdf8");
+  s += edge(115, 147, 115, 178, "#38bdf8") + edge(345, 147, 345, 178, "#38bdf8");
+  s += edge(150, 232, 200, 258, "#4ade80") + edge(310, 232, 260, 258, "#4ade80");
+  return s + "</svg>";
+}
+
+function statsSeq() {
+  var p1 = denseParams(3, 64), p2 = denseParams(64, 64), p3 = denseParams(64, 1);
+  return "Dense 3→64: <b>" + p1 + "</b> params · Dense 64→64: <b>" + p2 + "</b> · Dense 64→1: <b>" + p3 + "</b><br>Total: <b>" + (p1 + p2 + p3) + "</b> params (illustrative, from the notes' layer sizes).<br><span class=\"warn\">Limitation: exactly one output — age <i>and</i> place together are impossible here.</span>";
+}
+function statsMultiOut() {
+  var p1 = denseParams(3, 64), p2 = denseParams(64, 64), pa = denseParams(64, 1), pp = denseParams(64, 1);
+  return "Trunk: <b>" + p1 + "</b> + <b>" + p2 + "</b> · age head: <b>" + pa + "</b> · place head: <b>" + pp + "</b><br>Total: <b>" + (p1 + p2 + pa + pp) + "</b> params. The trunk is shared — only the two small heads are extra.<br>Compile needs one loss per output (MSE for age, binary cross-entropy for a classification head) plus <b>loss_weights</b>.";
+}
+function statsMultiIn() {
+  var a1 = denseParams(32, 64), a2 = denseParams(64, 4), b1 = denseParams(16, 64), b2 = denseParams(64, 4);
+  var head = denseParams(8, 64), out = denseParams(64, 1);
+  return "Branch A: <b>" + a1 + "</b> + <b>" + a2 + "</b> · Branch B: <b>" + b1 + "</b> + <b>" + b2 + "</b><br>Concatenate: 4 + 4 = <b>8</b> → Dense 8→64: <b>" + head + "</b> · Dense 64→1: <b>" + out + "</b><br>Total: <b>" + (a1 + a2 + b1 + b2 + head + out) + "</b> params (illustrative). Same merge idea as tabular + text + image → price.";
+}
+
+var VIEWS = {
+  "tab-seq": { title: "Sequential — linear chain (one input, one output)", graph: graphSeq, code: CODE_SEQ, stats: statsSeq },
+  "tab-multi-out": { title: "Functional — one input, two outputs (age + place)", graph: graphMultiOut, code: CODE_MULTI_OUT, stats: statsMultiOut },
+  "tab-multi-in": { title: "Functional — two inputs merged by Concatenate", graph: graphMultiIn, code: CODE_MULTI_IN, stats: statsMultiIn }
+};
+
+function show(id) {
+  var v = VIEWS[id];
+  document.getElementById("graph-title").textContent = v.title;
+  document.getElementById("graph").innerHTML = v.graph();
+  document.getElementById("code").textContent = v.code;
+  document.getElementById("stats").innerHTML = v.stats();
+  var ids = ["tab-seq", "tab-multi-out", "tab-multi-in"];
+  for (var i = 0; i < ids.length; i++) {
+    document.getElementById(ids[i]).classList.toggle("active", ids[i] === id);
+  }
+}
+
+document.getElementById("tab-seq").addEventListener("click", function () { show("tab-seq"); });
+document.getElementById("tab-multi-out").addEventListener("click", function () { show("tab-multi-out"); });
+document.getElementById("tab-multi-in").addEventListener("click", function () { show("tab-multi-in"); });
+show("tab-seq");
+</script>
+</body>
+</html>

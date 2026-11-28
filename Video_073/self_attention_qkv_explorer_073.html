@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 73 — Self-Attention QKV Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--text:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;padding:16px}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:20px;margin:4px 0 2px}
+  .sub{color:var(--acc);font-size:13px;margin-bottom:12px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:10px;padding:14px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button{background:#132a3a;color:var(--text);border:1px solid var(--acc);border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.primary{background:var(--acc);color:#082f49;font-weight:700}
+  .note{font-size:12px;color:#94a3b8}
+  table{border-collapse:collapse;margin:8px 0;font-size:14px}
+  th,td{border:1px solid #1e293b;padding:6px 10px;text-align:center}
+  th{background:#132a3a;color:var(--text)}
+  td.tok{font-weight:700;color:var(--acc)}
+  input[type=number]{width:64px;background:#0f172a;color:var(--text);border:1px solid #334155;border-radius:6px;padding:5px 6px;font-size:14px;text-align:center}
+  input[type=text]{width:76px;background:#0f172a;color:var(--text);border:1px solid #334155;border-radius:6px;padding:5px 6px;font-size:14px;text-align:center;font-weight:700}
+  .sumok{color:var(--good);font-weight:700}
+  .big{font-size:15px}
+  .big b{color:var(--good)}
+  .heat{font-weight:700}
+  .steps{font-size:13px;line-height:1.7}
+  .steps b{color:var(--warn)}
+  .grid{display:flex;flex-wrap:wrap;gap:16px}
+  .grid>div{flex:1 1 280px;min-width:280px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Self-Attention QKV Explorer — Day 73</h1>
+  <div class="sub">Toy sentence: “cat sat mat” · Attention(Q, K, V) = softmax(Q·K<sup>T</sup>)·V (unscaled, as derived in this video)</div>
+
+  <div class="card">
+    <div class="row">
+      <button id="btnReset" class="primary">Reset to page toy example</button>
+      <button id="btnEqualKeys">Make all Keys equal</button>
+      <button id="btnBigMat">Scale up “mat” Key ×3</button>
+    </div>
+    <p class="note">All vectors below are <b>illustrative toy numbers</b>, not trained embeddings. The defaults match the study-notes page exactly: X = cat [1, 0], sat [0, 1], mat [1, 1] with identity projections, so Q = K = V = X. Edit any Query, Key or Value component and the scores S = Q·K<sup>T</sup>, the row-wise softmax weights A and the contextual outputs A·V update live. In a trained model Q, K and V come from learned projections W<sup>Q</sup>, W<sup>K</sup>, W<sup>V</sup> — here you edit Q, K, V directly so you can see each step.</p>
+  </div>
+
+  <div class="card">
+    <b>Editable vectors</b> <span class="note">(Query = what I look for · Key = what I offer · Value = what I contribute)</span>
+    <div id="editors"></div>
+  </div>
+
+  <div class="card">
+    <b>Step 1 — Scores S = Q·K<sup>T</sup></b> <span class="note">(each entry is a dot product; larger = more relevant)</span>
+    <div id="scoresBox"></div>
+    <b>Step 2 — Weights A = softmax(S) row-wise</b> <span class="note">(each row is normalised independently; every row must sum to 1)</span>
+    <div id="weightsBox"></div>
+    <div class="steps" id="softmaxDetail"></div>
+  </div>
+
+  <div class="card">
+    <b>Step 3 — Contextual outputs Out = A·V</b> <span class="note">(each output row is a weighted sum of all Value vectors)</span>
+    <div id="outBox"></div>
+    <p class="note" id="explain"></p>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------- pure logic (also exercised by node checks) ----------
+var TOKENS = ["cat", "sat", "mat"];
+var DEFAULT_Q = [[1, 0], [0, 1], [1, 1]];
+var DEFAULT_K = [[1, 0], [0, 1], [1, 1]];
+var DEFAULT_V = [[1, 0], [0, 1], [1, 1]];
+
+function dot(a, b) {
+  var s = 0;
+  for (var i = 0; i < a.length; i++) { s += a[i] * b[i]; }
+  return s;
+}
+
+function scoresQKT(Q, K) {
+  var S = [];
+  for (var i = 0; i < Q.length; i++) {
+    var row = [];
+    for (var j = 0; j < K.length; j++) { row.push(dot(Q[i], K[j])); }
+    S.push(row);
+  }
+  return S;
+}
+
+function softmaxRows(S) {
+  var A = [];
+  for (var i = 0; i < S.length; i++) {
+    var m = Math.max.apply(null, S[i]);
+    var exps = S[i].map(function (x) { return Math.exp(x - m); });
+    var sum = exps.reduce(function (a, b) { return a + b; }, 0);
+    A.push(exps.map(function (e) { return e / sum; }));
+  }
+  return A;
+}
+
+function weightedSum(A, V) {
+  var out = [];
+  for (var i = 0; i < A.length; i++) {
+    var row = [0, 0];
+    for (var j = 0; j < V.length; j++) {
+      row[0] += A[i][j] * V[j][0];
+      row[1] += A[i][j] * V[j][1];
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+function computeAttention(Q, K, V) {
+  var S = scoresQKT(Q, K);
+  var A = softmaxRows(S);
+  var out = weightedSum(A, V);
+  return { S: S, A: A, out: out };
+}
+
+function fmt(x) { return x.toFixed(2); }
+
+// ---------- DOM wiring (skipped under node) ----------
+if (typeof document !== "undefined") {
+  var state = {
+    tokens: TOKENS.slice(),
+    Q: DEFAULT_Q.map(function (r) { return r.slice(); }),
+    K: DEFAULT_K.map(function (r) { return r.slice(); }),
+    V: DEFAULT_V.map(function (r) { return r.slice(); })
+  };
+
+  function numInput(kind, i, d, val) {
+    return '<input type="number" step="0.1" data-kind="' + kind + '" data-i="' + i +
+      '" data-d="' + d + '" value="' + val + '">';
+  }
+
+  function renderEditors() {
+    var html = '<table><tr><th>Token</th><th>Q1</th><th>Q2</th><th>K1</th><th>K2</th><th>V1</th><th>V2</th></tr>';
+    for (var i = 0; i < 3; i++) {
+      html += '<tr><td><input type="text" data-token="' + i + '" value="' + state.tokens[i] + '"></td>' +
+        '<td>' + numInput("Q", i, 0, state.Q[i][0]) + '</td><td>' + numInput("Q", i, 1, state.Q[i][1]) + '</td>' +
+        '<td>' + numInput("K", i, 0, state.K[i][0]) + '</td><td>' + numInput("K", i, 1, state.K[i][1]) + '</td>' +
+        '<td>' + numInput("V", i, 0, state.V[i][0]) + '</td><td>' + numInput("V", i, 1, state.V[i][1]) + '</td></tr>';
+    }
+    html += '</table>';
+    document.getElementById("editors").innerHTML = html;
+    var inputs = document.querySelectorAll("#editors input");
+    for (var n = 0; n < inputs.length; n++) {
+      inputs[n].addEventListener("input", onEdit);
+    }
+  }
+
+  function onEdit(ev) {
+    var el = ev.target;
+    if (el.hasAttribute("data-token")) {
+      state.tokens[Number(el.getAttribute("data-token"))] = el.value || "?";
+    } else {
+      var kind = el.getAttribute("data-kind");
+      var i = Number(el.getAttribute("data-i"));
+      var d = Number(el.getAttribute("data-d"));
+      var v = parseFloat(el.value);
+      state[kind][i][d] = isNaN(v) ? 0 : v;
+    }
+    renderResults();
+  }
+
+  function matrixTable(M, rowLabel, colLabel, heat) {
+    var html = '<table><tr><th>' + rowLabel + ' \\ ' + colLabel + '</th>';
+    for (var j = 0; j < 3; j++) { html += '<th>' + state.tokens[j] + '</th>'; }
+    html += '</tr>';
+    for (var i = 0; i < 3; i++) {
+      html += '<tr><td class="tok">' + state.tokens[i] + '</td>';
+      for (var k = 0; k < 3; k++) {
+        var bg = "";
+        if (heat) {
+          var t = Math.max(0, Math.min(1, M[i][k]));
+          bg = ' style="background:rgba(56,189,248,' + (0.08 + 0.55 * t).toFixed(2) + ')" class="heat"';
+        }
+        html += '<td' + bg + '>' + fmt(M[i][k]) + '</td>';
+      }
+      html += '</tr>';
+    }
+    html += '</table>';
+    return html;
+  }
+
+  function renderResults() {
+    var r = computeAttention(state.Q, state.K, state.V);
+    document.getElementById("scoresBox").innerHTML = matrixTable(r.S, "Query", "Key", false);
+
+    var whtml = '<table><tr><th>Query \\ Key</th>';
+    for (var j = 0; j < 3; j++) { whtml += '<th>' + state.tokens[j] + '</th>'; }
+    whtml += '<th>Row sum</th></tr>';
+    for (var i = 0; i < 3; i++) {
+      var sum = r.A[i][0] + r.A[i][1] + r.A[i][2];
+      whtml += '<tr><td class="tok">' + state.tokens[i] + '</td>';
+      for (var k = 0; k < 3; k++) {
+        var t = Math.max(0, Math.min(1, r.A[i][k]));
+        whtml += '<td class="heat" style="background:rgba(56,189,248,' + (0.08 + 0.55 * t).toFixed(2) + ')">' + fmt(r.A[i][k]) + '</td>';
+      }
+      whtml += '<td class="sumok">' + fmt(sum) + '</td></tr>';
+    }
+    whtml += '</table>';
+    document.getElementById("weightsBox").innerHTML = whtml;
+
+    var detail = "";
+    for (var d = 0; d < 3; d++) {
+      var exps = r.S[d].map(function (x) { return Math.exp(x); });
+      var esum = exps[0] + exps[1] + exps[2];
+      detail += 'Row <b>' + state.tokens[d] + '</b>: scores [' + r.S[d].map(fmt).join(", ") +
+        '] → exp [' + exps.map(fmt).join(", ") + '] (sum ' + fmt(esum) + ') → weights [' +
+        r.A[d].map(fmt).join(", ") + ']<br>';
+    }
+    document.getElementById("softmaxDetail").innerHTML = detail;
+
+    var ohtml = '<table><tr><th>Token</th><th>Contextual output A·V</th><th>How it was built</th></tr>';
+    for (var o = 0; o < 3; o++) {
+      var parts = [];
+      for (var p = 0; p < 3; p++) { parts.push(fmt(r.A[o][p]) + "·V(" + state.tokens[p] + ")"); }
+      ohtml += '<tr><td class="tok">' + state.tokens[o] + '</td><td>[' + fmt(r.out[o][0]) + ", " +
+        fmt(r.out[o][1]) + ']</td><td>' + parts.join(" + ") + '</td></tr>';
+    }
+    ohtml += '</table>';
+    document.getElementById("outBox").innerHTML = ohtml;
+
+    document.getElementById("explain").textContent =
+      "Page check (defaults): S = [[1, 0, 1], [0, 1, 1], [1, 1, 2]], " +
+      "A = [[0.42, 0.16, 0.42], [0.16, 0.42, 0.42], [0.21, 0.21, 0.58]], " +
+      "outputs cat [0.84, 0.58], sat [0.58, 0.84], mat [0.79, 0.79]. " +
+      "Try the presets: equal Keys collapse every row towards a uniform average; " +
+      "a larger “mat” Key makes its column of weights grow in every row.";
+  }
+
+  document.getElementById("btnReset").addEventListener("click", function () {
+    state.tokens = TOKENS.slice();
+    state.Q = DEFAULT_Q.map(function (r) { return r.slice(); });
+    state.K = DEFAULT_K.map(function (r) { return r.slice(); });
+    state.V = DEFAULT_V.map(function (r) { return r.slice(); });
+    renderEditors();
+    renderResults();
+  });
+  document.getElementById("btnEqualKeys").addEventListener("click", function () {
+    state.K = [[1, 1], [1, 1], [1, 1]];
+    renderEditors();
+    renderResults();
+  });
+  document.getElementById("btnBigMat").addEventListener("click", function () {
+    state.K[2] = [state.K[2][0] * 3, state.K[2][1] * 3];
+    renderEditors();
+    renderResults();
+  });
+
+  renderEditors();
+  renderResults();
+}
+</script>
+</body>
+</html>

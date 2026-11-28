@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Max Pooling Explorer — Pooling Layer in CNN (Day 44)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; padding: 24px; }
+  h1 { font-size: 1.5rem; margin-bottom: 6px; }
+  h1 span { color: #38bdf8; }
+  .sub { color: #94a3b8; margin-bottom: 20px; font-size: 0.95rem; line-height: 1.5; max-width: 980px; }
+  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 20px; max-width: 1150px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: #0b1220; border: 1px solid #1e293b; border-radius: 12px; padding: 20px; }
+  .card h2 { font-size: 1.05rem; color: #38bdf8; margin-bottom: 12px; }
+  label { display: block; font-size: 0.88rem; color: #94a3b8; margin-bottom: 4px; }
+  .val { color: #e2e8f0; font-weight: 700; }
+  input[type=range] { width: 100%; margin: 6px 0 12px; accent-color: #38bdf8; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .presets button, .controls button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; padding: 7px 13px; cursor: pointer; font-size: 0.87rem; }
+  .presets button:hover, .controls button:hover { border-color: #38bdf8; color: #38bdf8; }
+  .presets button.active { border-color: #38bdf8; color: #38bdf8; background: #12314d; }
+  .controls { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+  .big { font-size: 1.9rem; font-weight: 800; color: #fbbf24; margin: 8px 0 2px; }
+  .formula { font-size: 0.95rem; color: #94a3b8; line-height: 1.6; }
+  .formula b { color: #e2e8f0; }
+  .note { font-size: 0.85rem; color: #94a3b8; line-height: 1.5; margin-top: 10px; }
+  .note b { color: #4ade80; }
+  .note .warn { color: #fbbf24; }
+  .maps { display: flex; gap: 26px; align-items: flex-start; justify-content: center; flex-wrap: wrap; margin-top: 6px; }
+  .mapbox { text-align: center; }
+  .mapbox h3 { font-size: 0.92rem; color: #94a3b8; margin-bottom: 8px; font-weight: 600; }
+  .inGrid { display: grid; grid-template-columns: repeat(4, 52px); gap: 4px; }
+  .inGrid input { width: 52px; height: 52px; border-radius: 7px; background: #1e293b; border: 2px solid #334155; color: #e2e8f0; font-size: 1.05rem; font-weight: 700; text-align: center; outline: none; }
+  .inGrid input:focus { border-color: #38bdf8; }
+  .inGrid input.w0 { border-color: #38bdf8; }
+  .inGrid input.w1 { border-color: #fbbf24; }
+  .inGrid input.w2 { border-color: #4ade80; }
+  .inGrid input.w3 { border-color: #f43f5e; }
+  .inGrid input.active { background: #1e3a5f; box-shadow: 0 0 0 3px #fbbf24 inset; }
+  .inGrid input.winner { background: #14532d; }
+  .outGrid { display: grid; grid-template-columns: repeat(2, 56px); gap: 4px; margin-top: 28px; }
+  .outCell { width: 56px; height: 56px; border-radius: 7px; background: #1e293b; border: 2px solid #334155; display: flex; align-items: center; justify-content: center; font-size: 1.15rem; font-weight: 800; color: #64748b; }
+  .outCell.o0 { border-color: #38bdf8; } .outCell.o1 { border-color: #fbbf24; }
+  .outCell.o2 { border-color: #4ade80; } .outCell.o3 { border-color: #f43f5e; }
+  .outCell.filled { background: #1e3a5f; color: #e2e8f0; }
+  .arrow { font-size: 1.6rem; color: #94a3b8; margin-top: 70px; }
+  .stepmsg { text-align: center; margin-top: 12px; font-size: 0.95rem; color: #e2e8f0; min-height: 1.4em; }
+  .stepmsg b { color: #fbbf24; }
+  .barwrap { height: 18px; background: #1e293b; border-radius: 9px; overflow: hidden; margin: 10px 0 4px; }
+  .bar { height: 100%; background: #4ade80; border-radius: 9px; transition: width 0.2s; }
+  .barlab { display: flex; justify-content: space-between; font-size: 0.8rem; color: #94a3b8; }
+  .footer { color: #64748b; font-size: 0.82rem; margin-top: 20px; max-width: 1150px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<h1>Max Pooling <span>Explorer</span> — Pooling Layer in CNN (Day 44)</h1>
+<p class="sub">Pooling downsamples a feature map right after convolution and ReLU (conv → ReLU → pool). Edit the 4×4 map, step through the four 2×2 windows (stride 2), and watch the 2×2 output appear — each window keeps only its <b>maximum</b> (or its average, in Average mode). Then use the memory calculator to see why pooling matters: the video's 226×226×100 map holds <b>5,107,600 numbers ≈ 20 MB</b> for one example.</p>
+
+<div class="grid">
+  <div class="card">
+    <h2>1 · Pooling explorer: 4×4 → 2×2 (pool 2×2, stride 2)</h2>
+    <div class="presets">
+      <button id="modeMax" class="active" onclick="setMode('max')">Max pooling</button>
+      <button id="modeAvg" onclick="setMode('avg')">Average pooling</button>
+    </div>
+    <div class="maps">
+      <div class="mapbox">
+        <h3>Feature map 4×4 (editable)</h3>
+        <div class="inGrid" id="inGrid"></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="mapbox">
+        <h3>Pooled output 2×2</h3>
+        <div class="outGrid" id="outGrid"></div>
+      </div>
+    </div>
+    <div class="controls">
+      <button onclick="stepOnce()">▶ Step window</button>
+      <button onclick="poolAll()">Pool all</button>
+      <button onclick="randomize()">Random map</button>
+      <button onclick="resetMap()">Reset (video example)</button>
+    </div>
+    <p class="stepmsg" id="stepMsg"></p>
+    <p class="note">Each colour is one 2×2 window. Max pooling keeps the <b>most dominant feature</b> in the window and discards the rest — 1 of 4 values survives, so <span class="warn">25% is kept and 75% discarded</span>. Pooling has <b>0 trainable parameters</b>: it is just an aggregate function, nothing is learned. Try shifting the biggest value inside its window — the pooled output does not change. That is translation invariance.</p>
+  </div>
+
+  <div class="card">
+    <h2>2 · Memory calculator: H × W × C → numbers + MB (float32)</h2>
+    <div class="presets">
+      <button onclick="memPreset(226,226,100)">Video: 226×226×100</button>
+      <button onclick="memPreset(26,26,32)">MNIST conv1: 26×26×32</button>
+      <button onclick="memPreset(11,11,32)">MNIST conv2: 11×11×32</button>
+    </div>
+    <label>Height H: <span class="val" id="mhVal">226</span></label>
+    <input type="range" id="mh" min="4" max="300" value="226" oninput="memUpdate()">
+    <label>Width W: <span class="val" id="mwVal">226</span></label>
+    <input type="range" id="mw" min="4" max="300" value="226" oninput="memUpdate()">
+    <label>Channels C (filters): <span class="val" id="mcVal">100</span></label>
+    <input type="range" id="mc" min="1" max="512" value="100" oninput="memUpdate()">
+    <div class="formula">Before pooling: <b id="mBeforeDims">226×226×100</b> = <b id="mBeforeN">5,107,600</b> numbers ≈ <b id="mBeforeMB">20.4 MB</b> (float32, 4 bytes each)</div>
+    <div class="big" id="mAfterN">1,276,900</div>
+    <div class="formula">After pooling (2×2, stride 2): <b id="mAfterDims">113×113×100</b> numbers ≈ <b id="mAfterMB">5.1 MB</b> — depth unchanged, <b id="mRatio">4× fewer</b></div>
+    <div class="barwrap"><div class="bar" id="mBar"></div></div>
+    <div class="barlab"><span>pooled size vs original</span><span id="mPct">25%</span></div>
+    <p class="note">Output size per dimension: <b>floor((n − pool) / stride) + 1</b>, depth unchanged — pooling is applied per feature map, so 100 maps in → 100 maps out. In the video's MNIST model the chain is <b>28 → 26 → 13 → 11 → 5</b>, and every MaxPooling2D layer shows <b>0 parameters</b>. Global pooling goes further: three 4×4 maps collapse to just <b>3 numbers</b> (one max or average per map).</p>
+  </div>
+</div>
+
+<p class="footer">From Day 44 — "Pooling Layer in CNN | MaxPooling": pooling solves the memory problem (226×226×100 = 5,107,600 numbers ≈ 20 MB per example, batch ≈ 1.5 GB) and translation variance (a feature counts wherever it appears). Trade-offs: location is forgotten — bad for segmentation — and 75% of values are discarded; some CNNs skip pooling entirely. Next: Day 45 — CNN Architecture | LeNet-5.</p>
+
+<script>
+// ---------- Pure pooling / memory maths (also checked with node) ----------
+function poolWindow(vals, mode) {
+  if (mode === 'avg') {
+    var s = 0; for (var i = 0; i < vals.length; i++) s += vals[i];
+    return Math.round((s / vals.length) * 100) / 100;
+  }
+  return Math.max.apply(null, vals);
+}
+function pool2x2(m, mode) {
+  // m: 4x4 array of numbers; pool 2x2, stride 2 -> 2x2
+  var out = [[0, 0], [0, 0]];
+  for (var wr = 0; wr < 2; wr++) {
+    for (var wc = 0; wc < 2; wc++) {
+      var vals = [m[wr * 2][wc * 2], m[wr * 2][wc * 2 + 1],
+                  m[wr * 2 + 1][wc * 2], m[wr * 2 + 1][wc * 2 + 1]];
+      out[wr][wc] = poolWindow(vals, mode);
+    }
+  }
+  return out;
+}
+function pooledDim(n, pool, stride) { return Math.floor((n - pool) / stride) + 1; }
+function memoryNumbers(H, W, C) { return H * W * C; }
+function memoryMB(H, W, C) { return H * W * C * 4 / 1e6; } // float32 = 4 bytes
+
+// ---------- Part 1: explorer UI ----------
+var DEFAULT_MAP = [[1, 3, 2, 0], [4, 2, 5, 1], [0, 2, 1, 3], [1, 0, 2, 4]];
+var mode = 'max';
+var step = -1; // -1 = nothing pooled yet; 0..3 = windows revealed
+
+function fmt(x) { return x.toLocaleString('en-US'); }
+function readMap() {
+  var m = [];
+  for (var r = 0; r < 4; r++) {
+    var row = [];
+    for (var c = 0; c < 4; c++) {
+      var v = parseFloat(document.getElementById('cell_' + r + '_' + c).value);
+      row.push(isNaN(v) ? 0 : v);
+    }
+    m.push(row);
+  }
+  return m;
+}
+function buildGrids() {
+  var ig = document.getElementById('inGrid');
+  ig.innerHTML = '';
+  for (var r = 0; r < 4; r++) {
+    for (var c = 0; c < 4; c++) {
+      var inp = document.createElement('input');
+      inp.type = 'number'; inp.id = 'cell_' + r + '_' + c;
+      inp.value = DEFAULT_MAP[r][c];
+      inp.className = 'w' + ((r >> 1) * 2 + (c >> 1));
+      inp.oninput = function () { render(); };
+      ig.appendChild(inp);
+    }
+  }
+  var og = document.getElementById('outGrid');
+  og.innerHTML = '';
+  for (var i = 0; i < 4; i++) {
+    var d = document.createElement('div');
+    d.className = 'outCell o' + i; d.id = 'out_' + i; d.textContent = '?';
+    og.appendChild(d);
+  }
+}
+function windowCells(w) {
+  var wr = (w >> 1) * 2, wc = (w % 2) * 2;
+  return [[wr, wc], [wr, wc + 1], [wr + 1, wc], [wr + 1, wc + 1]];
+}
+function render() {
+  var m = readMap();
+  var out = pool2x2(m, mode);
+  for (var r = 0; r < 4; r++) {
+    for (var c = 0; c < 4; c++) {
+      var el = document.getElementById('cell_' + r + '_' + c);
+      el.classList.remove('active'); el.classList.remove('winner');
+    }
+  }
+  for (var w = 0; w < 4; w++) {
+    var o = document.getElementById('out_' + w);
+    if (w <= step) {
+      o.textContent = out[w >> 1][w % 2];
+      o.classList.add('filled');
+    } else {
+      o.textContent = '?';
+      o.classList.remove('filled');
+    }
+  }
+  if (step >= 0 && step <= 3) {
+    var cells = windowCells(step);
+    var vals = cells.map(function (p) { return m[p[0]][p[1]]; });
+    var res = poolWindow(vals, mode);
+    cells.forEach(function (p) {
+      var el = document.getElementById('cell_' + p[0] + '_' + p[1]);
+      el.classList.add('active');
+      if (mode === 'max' && m[p[0]][p[1]] === res) el.classList.add('winner');
+    });
+    var fn = mode === 'max' ? 'max' : 'avg';
+    document.getElementById('stepMsg').innerHTML =
+      'Window ' + (step + 1) + ' of 4: ' + fn + '(' + vals.join(', ') + ') = <b>' + res + '</b>' +
+      (step === 3 ? ' — done. 4×4 → 2×2, 25% kept.' : '');
+  } else if (step > 3) {
+    document.getElementById('stepMsg').innerHTML = 'All four windows pooled: <b>4×4 → 2×2</b>. Edit any value and pool again.';
+  } else {
+    document.getElementById('stepMsg').textContent = 'Press "Step window" to pool one 2×2 window at a time.';
+  }
+}
+function setMode(newMode) {
+  mode = newMode;
+  document.getElementById('modeMax').classList.toggle('active', mode === 'max');
+  document.getElementById('modeAvg').classList.toggle('active', mode === 'avg');
+  render();
+}
+function stepOnce() { if (step < 3) step++; else step = 4; render(); }
+function poolAll() { step = 4; render(); }
+function randomize() {
+  for (var r = 0; r < 4; r++) {
+    for (var c = 0; c < 4; c++) {
+      document.getElementById('cell_' + r + '_' + c).value = Math.floor(Math.random() * 10);
+    }
+  }
+  step = -1; render();
+}
+function resetMap() {
+  for (var r = 0; r < 4; r++) {
+    for (var c = 0; c < 4; c++) {
+      document.getElementById('cell_' + r + '_' + c).value = DEFAULT_MAP[r][c];
+    }
+  }
+  step = -1; render();
+}
+
+// ---------- Part 2: memory calculator ----------
+function memUpdate() {
+  var H = +document.getElementById('mh').value;
+  var W = +document.getElementById('mw').value;
+  var C = +document.getElementById('mc').value;
+  document.getElementById('mhVal').textContent = H;
+  document.getElementById('mwVal').textContent = W;
+  document.getElementById('mcVal').textContent = C;
+  var pH = pooledDim(H, 2, 2), pW = pooledDim(W, 2, 2);
+  var nB = memoryNumbers(H, W, C), nA = memoryNumbers(pH, pW, C);
+  document.getElementById('mBeforeDims').textContent = H + '×' + W + '×' + C;
+  document.getElementById('mBeforeN').textContent = fmt(nB);
+  document.getElementById('mBeforeMB').textContent = memoryMB(H, W, C).toFixed(1) + ' MB';
+  document.getElementById('mAfterDims').textContent = pH + '×' + pW + '×' + C;
+  document.getElementById('mAfterN').textContent = fmt(nA);
+  document.getElementById('mAfterMB').textContent = memoryMB(pH, pW, C).toFixed(1) + ' MB';
+  var ratio = nA > 0 ? (nB / nA) : 0;
+  document.getElementById('mRatio').textContent = ratio.toFixed(1) + '× fewer';
+  var pct = nB > 0 ? Math.round(nA / nB * 100) : 0;
+  document.getElementById('mBar').style.width = pct + '%';
+  document.getElementById('mPct').textContent = pct + '%';
+}
+function memPreset(H, W, C) {
+  document.getElementById('mh').value = H;
+  document.getElementById('mw').value = W;
+  document.getElementById('mc').value = C;
+  memUpdate();
+}
+
+buildGrids();
+render();
+memUpdate();
+</script>
+</body>
+</html>

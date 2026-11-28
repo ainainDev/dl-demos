@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 51 — Pretrained Model Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--mut:#94a3b8;--line:#1e293b}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt);line-height:1.55}
+  .wrap{max-width:980px;margin:0 auto;padding:20px 16px 48px}
+  h1{font-size:26px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 20px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0}
+  h2{font-size:18px;margin:0 0 10px;color:var(--acc)}
+  label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+  select,input[type=number]{width:100%;padding:9px 10px;border-radius:9px;border:1px solid var(--line);background:#020617;color:var(--txt);font-size:15px}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  button{margin-top:12px;padding:10px 16px;border-radius:10px;border:0;background:var(--acc);color:#082f49;font-weight:700;cursor:pointer;font-size:15px}
+  button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+  .out{background:#020617;border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:12px;min-height:56px}
+  .big{font-size:22px;font-weight:800}
+  .ok{color:var(--good)} .miss{color:var(--bad)} .warn{color:var(--warn)}
+  code{background:#020617;padding:1px 6px;border-radius:6px;font-size:13px}
+  .barwrap{height:14px;background:#020617;border-radius:99px;overflow:hidden;margin:8px 0 4px}
+  .bar{height:100%;background:var(--acc);width:0%}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{border-bottom:1px solid var(--line);padding:7px 6px;text-align:left;vertical-align:top}
+  th{color:var(--acc)}
+  .note{color:var(--mut);font-size:13px}
+  .pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .pill{border:1px solid var(--line);background:#020617;padding:6px 10px;border-radius:99px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Pretrained Model Explorer — Day 51</h1>
+  <p class="sub">Explore Keras pretrained models, check AlexNet's first-layer output size, and see how top-1 vs top-5 works with the video's own demo results. All numbers below come from the video notes — nothing is invented.</p>
+
+  <div class="card">
+    <h2>1. Pick a pretrained model (keras.applications)</h2>
+    <label for="modelSel">Model</label>
+    <select id="modelSel"></select>
+    <div class="out" id="modelOut"></div>
+    <p class="note">Only sizes/parameters stated in the video are shown. For other models, check the keras.applications page (it lists size, parameters, depth, top-1/top-5 accuracy and CPU/GPU inference time).</p>
+  </div>
+
+  <div class="card">
+    <h2>2. AlexNet output-size calculator</h2>
+    <p>Valid convolution output size: <code>floor((n - f) / s) + 1</code>. AlexNet's first layer uses input 227, filter 11, stride 4.</p>
+    <div class="row">
+      <div><label for="inN">Input size n</label><input type="number" id="inN" value="227" min="1"></div>
+      <div><label for="inF">Filter size f</label><input type="number" id="inF" value="11" min="1"></div>
+      <div><label for="inS">Stride s</label><input type="number" id="inS" value="4" min="1"></div>
+    </div>
+    <button id="calcBtn">Calculate</button>
+    <button class="ghost" id="presetBtn">Reset to AlexNet (227, 11, 4)</button>
+    <div class="out" id="calcOut"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. Top-1 vs top-5, with the video's demo outcomes</h2>
+    <p><b>Top-1</b> = the model's single best prediction is exactly correct. <b>Top-5</b> = the correct class is among the model's top five predictions. Pick a demo image from the video:</p>
+    <div class="row">
+      <div><label for="imgSel">Demo image</label>
+        <select id="imgSel">
+          <option value="dog">Dog photo</option>
+          <option value="bread">Bread photo</option>
+          <option value="tomato">Tomato photo</option>
+          <option value="chair">Chair photo</option>
+        </select>
+      </div>
+    </div>
+    <div class="out" id="topOut"></div>
+  </div>
+
+  <div class="card">
+    <h2>4. ILSVRC scoreboard (from the video)</h2>
+    <table>
+      <tr><th>Year</th><th>Winner</th><th>Error rate</th></tr>
+      <tr><td>2010</td><td>ML, manual feature extraction</td><td>28%</td></tr>
+      <tr><td>2011</td><td>ML, manual feature extraction</td><td>25%</td></tr>
+      <tr><td>2012</td><td>AlexNet (CNN, ReLU)</td><td>16.4%</td></tr>
+      <tr><td>2013</td><td>ZFNet</td><td>11.7%</td></tr>
+      <tr><td>2014</td><td>VGG</td><td>7.3%</td></tr>
+      <tr><td>2015</td><td>GoogLeNet</td><td>6.7%</td></tr>
+      <tr><td>2016</td><td>ResNet</td><td>3.5%</td></tr>
+      <tr><td>—</td><td>Human (this dataset)</td><td>5%</td></tr>
+    </table>
+    <p class="note">Error rate = misclassified / total × 100%. ResNet's 3.5% in 2016 beat the 5% human error rate.</p>
+  </div>
+</div>
+
+<script>
+var MODELS = [
+  {name:"VGG16", layers:"16 layers", size:"~528 MB", params:"~138.4M parameters", note:"Large because it stores about 138.4 million parameters as weights."},
+  {name:"VGG19", layers:"19 layers", size:null, params:null, note:"Listed on the keras.applications page."},
+  {name:"ResNet50", layers:"50-layer ResNet family (name as listed)", size:"~98 MB", params:"Fewer parameters than VGG16 (video states 'fewer parameters')", note:"Lighter than VGG16. Used in the video's universal-classifier demo with weights='imagenet'."},
+  {name:"ResNet50V2", layers:"Listed on keras.applications page", size:null, params:null, note:"Loaded the same way with weights='imagenet'."},
+  {name:"InceptionV3", layers:"Listed on keras.applications page", size:null, params:null, note:"Loaded the same way with weights='imagenet'."},
+  {name:"Xception", layers:"Listed on keras.applications page", size:null, params:null, note:"Loaded the same way with weights='imagenet'."},
+  {name:"MobileNet", layers:"Very lightweight (video)", size:null, params:null, note:"The lightweight option in the list."}
+];
+
+var DEMOS = {
+  dog:{trueLabel:"dog (golden retriever)", pred:"golden_retriever", top1:true, text:"Correct — and specific: the model named the breed (golden retriever), not just 'dog'."},
+  bread:{trueLabel:"bread", pred:"French loaf", top1:true, text:"Correct: the bread image came back as 'French loaf'."},
+  tomato:{trueLabel:"tomato", pred:"strawberry", top1:false, text:"Top-1 miss: tomato was predicted as 'strawberry' — an understandable confusion between two similar red fruits/vegetables. The model generalises by visual similarity."},
+  chair:{trueLabel:"chair", pred:"(uploaded in the video; specific prediction not stated in notes)", top1:null, text:"The chair was one of the four uploaded test images. The notes record the dog, bread and tomato outcomes; no specific chair prediction is stated, so none is invented here."}
+};
+
+function convOut(n,f,s){ return Math.floor((n-f)/s)+1; }
+
+function renderModel(){
+  var sel=document.getElementById("modelSel");
+  var m=MODELS[Number(sel.value)];
+  var sizeTxt = m.size ? m.size : "see keras.applications page";
+  var parTxt = m.params ? m.params : "see keras.applications page";
+  var barPct = m.size ? Math.min(100, parseInt(m.size.replace(/[^0-9]/g,""),10)/528*100) : 0;
+  document.getElementById("modelOut").innerHTML =
+    "<div class='big'>"+m.name+"</div>"+
+    "<div>Layers: "+m.layers+"</div>"+
+    "<div>Size: <b>"+sizeTxt+"</b> &nbsp;|&nbsp; Parameters: <b>"+parTxt+"</b></div>"+
+    (m.size ? "<div class='barwrap'><div class='bar' style='width:"+barPct+"%'></div></div><div class='note'>Bar scaled to VGG16's 528 MB (largest size stated in the video).</div>" : "")+
+    "<div style='margin-top:6px'>"+m.note+"</div>"+
+    "<div style='margin-top:6px'><code>model = "+m.name+"(weights='imagenet')</code></div>";
+}
+
+function renderCalc(){
+  var n=Number(document.getElementById("inN").value);
+  var f=Number(document.getElementById("inF").value);
+  var s=Number(document.getElementById("inS").value);
+  var out=document.getElementById("calcOut");
+  if(!(n>0&&f>0&&s>0)||f>n){ out.innerHTML="<span class='miss'>Enter valid numbers with filter ≤ input and stride ≥ 1.</span>"; return; }
+  var o=convOut(n,f,s);
+  var isAlex=(n===227&&f===11&&s===4);
+  out.innerHTML="<div class='big'>floor(("+n+" - "+f+") / "+s+") + 1 = "+o+"</div>"+
+    "<div>Feature map: <b>"+o+" × "+o+"</b></div>"+
+    (isAlex ? "<div class='ok'>✓ This is AlexNet's first layer: 96 filters of 11×11, stride 4 → 55×55 feature maps.</div>" : "<div class='note'>Try the AlexNet preset to see the 55×55 result from the video.</div>");
+}
+
+function renderTop(){
+  var d=DEMOS[document.getElementById("imgSel").value];
+  var verdict = d.top1===true ? "<span class='ok'><b>Top-1 correct ✓</b></span>" : (d.top1===false ? "<span class='miss'><b>Top-1 miss ✗</b></span>" : "<span class='warn'><b>Outcome not stated in notes</b></span>");
+  document.getElementById("topOut").innerHTML=
+    "<div>True label: <b>"+d.trueLabel+"</b> &nbsp;→&nbsp; Model prediction: <b>"+d.pred+"</b></div>"+
+    "<div style='margin:6px 0'>"+verdict+"</div><div>"+d.text+"</div>"+
+    "<div class='pills'><span class='pill'>Top-1: single best prediction exactly correct</span><span class='pill'>Top-5: correct class in top five predictions</span></div>";
+}
+
+function init(){
+  var sel=document.getElementById("modelSel");
+  for(var i=0;i<MODELS.length;i++){ var o=document.createElement("option"); o.value=String(i); o.textContent=MODELS[i].name; sel.appendChild(o); }
+  sel.value="2"; // ResNet50, the demo model
+  sel.addEventListener("change", renderModel);
+  document.getElementById("calcBtn").addEventListener("click", renderCalc);
+  document.getElementById("presetBtn").addEventListener("click", function(){
+    document.getElementById("inN").value="227"; document.getElementById("inF").value="11"; document.getElementById("inS").value="4"; renderCalc();
+  });
+  document.getElementById("imgSel").addEventListener("change", renderTop);
+  renderModel(); renderCalc(); renderTop();
+}
+document.addEventListener("DOMContentLoaded", init);
+</script>
+</body>
+</html>

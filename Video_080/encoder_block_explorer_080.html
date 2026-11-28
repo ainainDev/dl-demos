@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Encoder Block Explorer — Day 80</title>
+<style>
+  body{background:#0f172a;color:#e2e8f0;font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;padding:20px}
+  h1{font-size:20px;margin:0 0 6px} p{line-height:1.5} .sub{color:#94a3b8;font-size:14px}
+  .card{background:#0b1220;border:1px solid #1e293b;border-radius:10px;padding:16px;margin:14px 0}
+  button{background:#0b1220;color:#e2e8f0;border:1px solid #38bdf8;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.on{background:#38bdf8;color:#0f172a;font-weight:700}
+  select{background:#0b1220;color:#e2e8f0;border:1px solid #38bdf8;border-radius:8px;padding:6px}
+  table{border-collapse:collapse;width:100%;margin-top:10px} th,td{border:1px solid #1e293b;padding:7px;text-align:left;font-size:14px}
+  th{background:#0f172a;color:#38bdf8} .bar{height:14px;background:#38bdf8;border-radius:4px;min-width:2px}
+  .good{color:#4ade80} .warn{color:#fbbf24} .bad{color:#f43f5e} code{color:#38bdf8}
+  .stage{font-size:16px;font-weight:700;color:#38bdf8} .shape{font-size:15px}
+</style>
+</head>
+<body>
+<h1>🤖 Encoder Block Explorer (Day 80)</h1>
+<p class="sub">Step "How are you" through one encoder block — attention → Add &amp; Norm → feed-forward → Add &amp; Norm —
+then repeat up to <b>6 blocks (Nx = 6)</b>. Real dimensions from the video: <b>512</b>, FFN hidden <b>2048</b>.
+For display, toy vectors use dimension <b>4</b> (FFN hidden 16, keeping the 4× expansion ratio).
+All numbers are <b>illustrative toy values</b>, not trained representations.</p>
+
+<div class="card">
+  <b>Block:</b> <span id="blockBtns"></span>
+  &nbsp;&nbsp;<b>Residual:</b>
+  <button id="resOn" class="on" onclick="setResidual(true)">on</button>
+  <button id="resOff" onclick="setResidual(false)">off</button>
+  &nbsp;&nbsp;<button onclick="resetAll()">↺ Reset</button>
+</div>
+
+<div class="card">
+  <div class="stage" id="stageName"></div>
+  <p class="shape">Shape now: <b id="shapeReal" class="good"></b> &nbsp;(toy display: <span id="shapeToy"></span>)</p>
+  <div id="stageBody"></div>
+  <p style="margin-top:12px"><button id="nextBtn" onclick="nextStage()">Next stage →</button> <span id="stageNote" class="sub"></span></p>
+</div>
+
+<div class="card">
+  <b>Why the shape never changes</b>
+  <p>Every sub-layer output is added back to its input (residual), so it must return to 512 — that is why the
+  feed-forward network contracts 2048 → 512. Because every block boundary is tokens×512, blocks stack cleanly
+  and the final encoder output (still 3×512 for "How are you") goes to the decoder. Toggle the residual
+  <b>off</b> and step through: without the skip path the original features are no longer carried forward —
+  the video's Kaggle anecdote was a from-scratch Transformer that performed poorly until its missing
+  residual connections were restored.</p>
+</div>
+
+<script id="core">
+// ---- deterministic toy weights (seeded PRNG, illustrative only) ----
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
+var D=4, H=16; // toy stand-ins for 512 and 2048 (4x expansion ratio preserved)
+function mat(rng,r,c,s){var m=[];for(var i=0;i<r;i++){m.push([]);for(var j=0;j<c;j++)m[i].push((rng()*2-1)*s);}return m;}
+function vec(rng,n,s){var v=[];for(var i=0;i<n;i++)v.push((rng()*2-1)*s);return v;}
+function matVec(m,v){return m.map(function(row){return row.reduce(function(a,x,j){return a+x*v[j];},0);});}
+function add(a,b){return a.map(function(x,i){return x+b[i];});}
+function dot(a,b){return a.reduce(function(s,x,i){return s+x*b[i];},0);}
+function softmax(xs){var m=Math.max.apply(null,xs);var e=xs.map(function(x){return Math.exp(x-m);});var s=e.reduce(function(a,b){return a+b;},0);return e.map(function(v){return v/s;});}
+function layerNorm(v){var mu=v.reduce(function(a,b){return a+b;},0)/v.length;
+  var sd=Math.sqrt(v.reduce(function(a,b){return a+(b-mu)*(b-mu);},0)/v.length+1e-5);
+  return {out:v.map(function(x){return (x-mu)/sd;}),mu:mu,sd:sd};}
+function mean(v){return v.reduce(function(a,b){return a+b;},0)/v.length;}
+function std(v){var m=mean(v);return Math.sqrt(v.reduce(function(a,b){return a+(b-m)*(b-m);},0)/v.length);}
+
+var tokens=["How","are","you"];
+var rng0=mulberry32(80);
+var emb=tokens.map(function(){return vec(rng0,D,0.8);});       // static embeddings (toy)
+var pos=tokens.map(function(){return vec(rng0,D,0.4);});       // positional encodings (toy)
+function blockWeights(b){var r=mulberry32(1000+b*77);
+  return {Wq:mat(r,D,D,0.6),Wk:mat(r,D,D,0.6),Wv:mat(r,D,D,0.6),
+          W1:mat(r,H,D,0.5),b1:vec(r,H,0.2),W2:mat(r,D,H,0.3),b2:vec(r,D,0.2)};}
+
+function attention(x,W){ // single toy head; returns outputs + weights matrix
+  var Q=x.map(function(v){return matVec(W.Wq,v);});
+  var K=x.map(function(v){return matVec(W.Wk,v);});
+  var V=x.map(function(v){return matVec(W.Wv,v);});
+  var Wm=[],out=[];
+  for(var i=0;i<x.length;i++){
+    var scores=K.map(function(k){return dot(Q[i],k)/Math.sqrt(D);});
+    var w=softmax(scores); Wm.push(w);
+    var o=[0,0,0,0]; for(var j=0;j<w.length;j++)for(var d=0;d<D;d++)o[d]+=w[j]*V[j][d];
+    out.push(o);
+  }
+  return {out:out,weights:Wm};
+}
+function ffn(x,W){ // per position: D->H ReLU ->D linear
+  return x.map(function(v){
+    var h=add(matVec(W.W1,v),W.b1).map(function(z){return Math.max(0,z);});
+    return {hidden:h,out:add(matVec(W.W2,h),W.b2)};
+  });
+}
+function runBlock(x,b,residual){ // returns stage snapshots for one block
+  var W=blockWeights(b);
+  var att=attention(x,W);
+  var a1=att.out.map(function(o,i){return layerNorm(residual?add(x[i],o):o);});
+  var z=a1.map(function(s){return s.out;});
+  var f=ffn(z,W);
+  var a2=f.map(function(s,i){return layerNorm(residual?add(z[i],s.out):s.out);});
+  return {att:att,a1:a1,z:z,f:f,a2:a2,out:a2.map(function(s){return s.out;})};
+}
+function fmt(v){return "["+v.map(function(x){return x.toFixed(2);}).join(", ")+"]";}
+</script>
+
+<script>
+// ---- UI state ----
+var block=1, stage=0, residual=true, cur=null, snaps=null;
+var stageNames=["0 · Input: embedding + positional encoding","1 · Multi-head self-attention (toy single head)",
+ "2 · Add & Norm #1","3 · Feed-forward: expand 512 → 2048 (ReLU)","4 · Feed-forward: contract 2048 → 512 (linear)",
+ "5 · Add & Norm #2 → block output"];
+var shapeReal=["3×512","3×512","3×512","3×2048","3×512","3×512"];
+var shapeToy=["3×4","3×4","3×4","3×16","3×4","3×4"];
+
+function blockButtons(){var h="";for(var b=1;b<=6;b++)h+="<button class='"+(b===block?"on":"")+"' onclick='setBlock("+b+")'>"+b+"</button> ";
+  document.getElementById("blockBtns").innerHTML=h;}
+function setResidual(r){residual=r;
+  document.getElementById("resOn").className=r?"on":"";document.getElementById("resOff").className=r?"":"on";resetAll();}
+function setBlock(b){block=b;stage=0;compute();blockButtons();render();}
+function resetAll(){block=1;stage=0;compute();blockButtons();render();}
+function compute(){ // run blocks 1..block-1 fully, keep snapshots for current block
+  cur=tokens.map(function(_,i){return add(emb[i],pos[i]);});
+  for(var b=1;b<block;b++)cur=runBlock(cur,b,residual).out;
+  snaps=runBlock(cur,block,residual);
+}
+function nextStage(){if(stage<5){stage++;render();}}
+function vecTable(rows,extra){var h="<table><thead><tr><th>Token</th><th>Vector (toy, dim "+rows[0].length+")</th>"+(extra||"")+"</tr></thead><tbody>";
+  rows.forEach(function(r,i){h+="<tr><td>"+tokens[i]+"</td><td><code>"+fmt(r)+"</code></td></tr>";});return h+"</tbody></table>";}
+
+function render(){
+  document.getElementById("stageName").textContent="Block "+block+" of 6 — "+stageNames[stage];
+  document.getElementById("shapeReal").textContent=shapeReal[stage];
+  document.getElementById("shapeToy").textContent=shapeToy[stage];
+  document.getElementById("nextBtn").disabled = stage>=5;
+  var b=document.getElementById("stageBody"), note="";
+  if(stage===0){
+    b.innerHTML="<p>Static embedding + positional encoding, added element-wise. Same word, same static vector — context comes next.</p>"
+      +vecTable(cur);
+    note="3 tokens × 512 in the real model.";
+  }else if(stage===1){
+    var h="<p>Attention weights (rows sum to 1). Static embeddings become <b>contextual</b> — each output blends all positions.</p><table><thead><tr><th>Query ↓ / Key →</th>"
+      +tokens.map(function(t){return "<th>"+t+"</th>";}).join("")+"<th>Row sum</th></tr></thead><tbody>";
+    snaps.att.weights.forEach(function(w,i){var s=w.reduce(function(a,x){return a+x;},0);
+      h+="<tr><td>"+tokens[i]+"</td>"+w.map(function(x){return "<td>"+x.toFixed(2)+"</td>";}).join("")
+        +"<td class='good'>"+s.toFixed(2)+"</td></tr>";});
+    b.innerHTML=h+"</tbody></table>"+vecTable(snaps.att.out);
+    note="Dimensionality stays 512.";
+  }else if(stage===2||stage===5){
+    var a=stage===2?snaps.a1:snaps.a2;
+    var h="<p>"+(residual?"Residual <b>on</b>: LayerNorm(x + Sublayer(x)).":"Residual <b>off</b>: LayerNorm(Sublayer(x)) — original features no longer carried forward.")
+      +" After norm each vector has mean ≈ 0, std ≈ 1 (before learned γ, β).</p><table><thead><tr><th>Token</th><th>μ before</th><th>σ before</th><th>mean after</th><th>std after</th></tr></thead><tbody>";
+    a.forEach(function(s,i){h+="<tr><td>"+tokens[i]+"</td><td>"+s.mu.toFixed(2)+"</td><td>"+s.sd.toFixed(2)+"</td><td class='good'>"+mean(s.out).toFixed(2)+"</td><td class='good'>"+std(s.out).toFixed(2)+"</td></tr>";});
+    b.innerHTML=h+"</tbody></table>"+vecTable(a.map(function(s){return s.out;}));
+    note=stage===5?"Block output feeds the next block — shape still 3×512. Pick the next block above.":"";
+  }else if(stage===3){
+    var zeros=0,total=0;snaps.f.forEach(function(s){s.hidden.forEach(function(v){total++;if(v===0)zeros++;});});
+    b.innerHTML="<p>Each position expands independently: 512 → 2048 with ReLU (toy 4 → 16). ReLU zeroed <b>"+zeros+" of "+total+"</b> hidden values — that non-linearity is what attention alone cannot provide.</p>"
+      +vecTable(snaps.f.map(function(s){return s.hidden;}));
+    note="Only inside the FFN does the shape grow.";
+  }else if(stage===4){
+    b.innerHTML="<p>Second layer projects back 2048 → 512 with a linear activation (toy 16 → 4), so the result can be added to the residual stream.</p>"
+      +vecTable(snaps.f.map(function(s){return s.out;}));
+    note="FFN(x) = max(0, xW₁+b₁)W₂+b₂.";
+  }
+  document.getElementById("stageNote").textContent=note;
+}
+resetAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 52 — CNN Visualisation Explorer: Filters, Feature Maps & Depth</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--mut:#94a3b8}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--mut);font-size:13px;margin-bottom:14px;line-height:1.5}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:12px;padding:14px}
+  .card h2{font-size:14px;margin:0 0 8px;color:var(--acc)}
+  canvas{display:block;width:100%;image-rendering:pixelated;border-radius:8px;background:#000}
+  .btns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+  button{background:#1e293b;color:var(--txt);border:1px solid #334155;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer}
+  button:hover{border-color:var(--acc)}
+  button.active{background:var(--acc);color:#082f49;font-weight:700;border-color:var(--acc)}
+  .kern{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:8px 0}
+  .kern div{aspect-ratio:1;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:12px;font-variant-numeric:tabular-nums;color:#0b1220;font-weight:700}
+  .vals{font-size:12px;color:var(--mut);line-height:1.6;font-variant-numeric:tabular-nums}
+  .vals b{color:var(--txt)}
+  input[type=range]{width:100%;accent-color:var(--acc)}
+  .explain{font-size:13px;line-height:1.6;color:var(--txt)}
+  .explain .keeps{color:var(--good)} .explain .drops{color:var(--bad)}
+  .depthlabel{font-size:15px;font-weight:700;color:var(--warn)}
+  code{background:#1e293b;padding:1px 5px;border-radius:4px;font-size:12px}
+  .note{font-size:12px;color:var(--mut);line-height:1.6;margin-top:10px}
+</style>
+</head>
+<body>
+<h1>🤖 Day 52 — CNN Visualisation Explorer</h1>
+<div class="sub">What does a CNN see? Pick a 3×3 filter, watch it convolve over a synthetic input to make a feature map
+(<code>A = ReLU(X * W + b)</code>), then slide the depth control to see how the representation changes from layer 1 to layer 17.
+All visuals here are <b>illustrative</b> — drawn shapes only, no real photo. In the video, VGG16's first layer has 64 filters
+(3×3) producing 64 feature maps; deeper maps are tapped after layers 2, 5, 9, 13 and 17.</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>1 · Input X (synthetic, 32×32)</h2>
+    <canvas id="inC" width="32" height="32"></canvas>
+    <div class="btns" id="patBtns"></div>
+    <div class="note">A drawn face-like pattern (outline, eyes, mouth) or other shapes. Drawn by code — never a real person's photo.</div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Filter W (3×3) — raw vs normalised</h2>
+    <div class="btns" id="filtBtns"></div>
+    <div class="kern" id="kernGrid"></div>
+    <div class="vals" id="kernVals"></div>
+    <div class="note">Raw weights are normalised for display: <code>w_norm = (w − w_min) / (w_max − w_min)</code>, so every value lies in [0, 1] and can be shown as a pixel — exactly the step used before plotting VGG16's filters.</div>
+  </div>
+
+  <div class="card">
+    <h2>3 · Feature map A = ReLU(X * W + b)</h2>
+    <canvas id="outC" width="30" height="30"></canvas>
+    <div class="vals" id="outVals"></div>
+    <div class="note">The filter slides over the image; bright spots are where the filter's pattern appears. One filter → one feature map. Layer 1 of VGG16 makes 64 of these (one per filter), shown in 8 rows in the video.</div>
+  </div>
+
+  <div class="card">
+    <h2>4 · Depth: what each layer keeps</h2>
+    <div class="depthlabel" id="depthLabel"></div>
+    <input type="range" id="depth" min="0" max="5" step="1" value="1">
+    <canvas id="depthC" width="32" height="32"></canvas>
+    <div class="explain" id="depthExplain"></div>
+    <div class="note">Illustrative abstraction of the video's finding: tapped after layers 2, 5, 9, 13, 17 (last conv of each VGG16 block), recognisability fades while classification evidence remains — the network ends by linearly combining general features into one of 1,000 ImageNet classes.</div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------- core math (also spot-checked in node) ----------
+function conv2d(x, k, bias) {
+  var H = x.length, Wd = x[0].length, kh = k.length, kw = k[0].length;
+  var oh = H - kh + 1, ow = Wd - kw + 1, out = [];
+  for (var i = 0; i < oh; i++) {
+    var row = [];
+    for (var j = 0; j < ow; j++) {
+      var s = bias || 0;
+      for (var u = 0; u < kh; u++) for (var v = 0; v < kw; v++) s += x[i + u][j + v] * k[u][v];
+      row.push(s);
+    }
+    out.push(row);
+  }
+  return out;
+}
+function reluMap(x) { return x.map(function (r) { return r.map(function (v) { return Math.max(0, v); }); }); }
+function normalise(w) {
+  var flat = w.reduce(function (a, r) { return a.concat(r); }, []);
+  var mn = Math.min.apply(null, flat), mx = Math.max.apply(null, flat);
+  if (mx === mn) return w.map(function (r) { return r.map(function () { return 0.5; }); });
+  return w.map(function (r) { return r.map(function (v) { return (v - mn) / (mx - mn); }); });
+}
+function maxPool(x, f) {
+  var H = Math.floor(x.length / f) * f, Wd = Math.floor(x[0].length / f) * f, out = [];
+  for (var i = 0; i < H; i += f) {
+    var row = [];
+    for (var j = 0; j < Wd; j += f) {
+      var m = -Infinity;
+      for (var u = 0; u < f; u++) for (var v = 0; v < f; v++) m = Math.max(m, x[i + u][j + v]);
+      row.push(m);
+    }
+    out.push(row);
+  }
+  return out;
+}
+function normTo01(x) {
+  var flat = x.reduce(function (a, r) { return a.concat(r); }, []);
+  var mn = Math.min.apply(null, flat), mx = Math.max.apply(null, flat);
+  if (mx === mn) return x.map(function (r) { return r.map(function () { return 0; }); });
+  return x.map(function (r) { return r.map(function (v) { return (v - mn) / (mx - mn); }); });
+}
+
+// ---------- synthetic inputs (32x32, drawn shapes only) ----------
+function makeFace() {
+  var N = 32, img = [];
+  for (var y = 0; y < N; y++) { var r = []; for (var x = 0; x < N; x++) r.push(0); img.push(r); }
+  for (var y2 = 0; y2 < N; y2++) for (var x2 = 0; x2 < N; x2++) {
+    var e = Math.pow((x2 - 16) / 10, 2) + Math.pow((y2 - 16) / 13, 2);
+    if (Math.abs(e - 1) < 0.18) img[y2][x2] = 1;
+  }
+  [[12, 13], [20, 13]].forEach(function (c) {
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) img[c[1] + dy][c[0] + dx] = 1;
+  });
+  for (var x3 = 12; x3 <= 20; x3++) img[22][x3] = 1;
+  for (var x4 = 9; x4 <= 23; x4++) img[5][x4] = 0.7;
+  return img;
+}
+function makeShapes() {
+  var N = 32, img = [];
+  for (var y = 0; y < N; y++) { var r = []; for (var x = 0; x < N; x++) r.push(0); img.push(r); }
+  for (var y2 = 6; y2 < 14; y2++) for (var x2 = 4; x2 < 12; x2++) img[y2][x2] = 1;      // square
+  for (var y3 = 0; y3 < N; y3++) for (var x3 = 0; x3 < N; x3++) {
+    var d = Math.sqrt(Math.pow(x3 - 22, 2) + Math.pow(y3 - 10, 2));
+    if (Math.abs(d - 5) < 0.8) img[y3][x3] = 1;                                       // ring
+  }
+  for (var i = 0; i < 12; i++) { img[18 + i][6 + i] = 1; img[18 + i][26 - i] = 1; }     // diagonals
+  return img;
+}
+function makeStripes() {
+  var N = 32, img = [];
+  for (var y = 0; y < N; y++) { var r = []; for (var x = 0; x < N; x++) r.push(((x >> 2) % 2) ? 1 : 0); img.push(r); }
+  for (var y2 = 0; y2 < N; y2++) for (var x2 = 0; x2 < N; x2++) if (y2 > 20) img[y2][x2] = ((y2 >> 2) % 2) ? 1 : 0;
+  return img;
+}
+
+var PATTERNS = [
+  { name: "Face-like (drawn)", make: makeFace },
+  { name: "Shapes", make: makeShapes },
+  { name: "Stripes", make: makeStripes }
+];
+var FILTERS = [
+  { name: "Vertical edge", k: [[-1, 0, 1], [-1, 0, 1], [-1, 0, 1]] },
+  { name: "Horizontal edge", k: [[-1, -1, -1], [0, 0, 0], [1, 1, 1]] },
+  { name: "Diagonal edge /", k: [[0, -1, -2], [1, 0, -1], [2, 1, 0]] },
+  { name: "Diagonal edge \\", k: [[-2, -1, 0], [-1, 0, 1], [0, 1, 2]] },
+  { name: "Sharpen-like", k: [[0, -1, 0], [-1, 4, -1], [0, -1, 0]] },
+  { name: "Blur-like", k: [[1/9, 1/9, 1/9], [1/9, 1/9, 1/9], [1/9, 1/9, 1/9]] }
+];
+var DEPTHS = [
+  { label: "Input", keeps: "the picture itself", drops: "nothing yet", pool: 0 },
+  { label: "Layer 1–2", keeps: "edges — still recognisable", drops: "exact colours / fine detail", pool: 1 },
+  { label: "Layer 5", keeps: "edge combinations", drops: "pixel-level layout", pool: 2 },
+  { label: "Layer 9", keeps: "parts — eye / nose regions", drops: "who the person is", pool: 4 },
+  { label: "Layer 13", keeps: "small pieces / spots", drops: "the recognisable face", pool: 6 },
+  { label: "Layer 17 (last conv)", keeps: "abstract spots → linearly combined", drops: "identity — only class evidence remains", pool: 8 }
+];
+
+var state = { pat: 0, filt: 0, depth: 1 };
+
+function drawGray(canvas, img) {
+  var ctx = canvas.getContext("2d"), H = img.length, Wd = img[0].length;
+  canvas.width = Wd; canvas.height = H;
+  var id = ctx.createImageData(Wd, H);
+  for (var y = 0; y < H; y++) for (var x = 0; x < Wd; x++) {
+    var v = Math.round(Math.max(0, Math.min(1, img[y][x])) * 255), o = (y * Wd + x) * 4;
+    id.data[o] = v; id.data[o + 1] = v; id.data[o + 2] = v; id.data[o + 3] = 255;
+  }
+  ctx.putImageData(id, 0, 0);
+}
+function drawMagma(canvas, img) {
+  // simple magma-like ramp: black -> purple -> orange -> pale yellow
+  var stops = [[0,0,4],[80,18,123],[183,55,121],[249,142,9],[252,255,164]];
+  function col(t) {
+    t = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+    var i = Math.min(stops.length - 2, Math.floor(t)), f = t - i;
+    return stops[i].map(function (c, j) { return Math.round(c + (stops[i + 1][j] - c) * f); });
+  }
+  var ctx = canvas.getContext("2d"), H = img.length, Wd = img[0].length;
+  canvas.width = Wd; canvas.height = H;
+  var id = ctx.createImageData(Wd, H);
+  for (var y = 0; y < H; y++) for (var x = 0; x < Wd; x++) {
+    var c = col(img[y][x]), o = (y * Wd + x) * 4;
+    id.data[o] = c[0]; id.data[o + 1] = c[1]; id.data[o + 2] = c[2]; id.data[o + 3] = 255;
+  }
+  ctx.putImageData(id, 0, 0);
+}
+function viridis(t) {
+  var stops = [[68,1,84],[59,82,139],[33,145,140],[94,201,98],[253,231,37]];
+  t = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+  var i = Math.min(stops.length - 2, Math.floor(t)), f = t - i;
+  return "rgb(" + stops[i].map(function (c, j) { return Math.round(c + (stops[i + 1][j] - c) * f); }).join(",") + ")";
+}
+
+function render() {
+  var X = PATTERNS[state.pat].make();
+  var W = FILTERS[state.filt].k;
+  var Wn = normalise(W);
+  drawGray(document.getElementById("inC"), X);
+
+  var grid = document.getElementById("kernGrid"); grid.innerHTML = "";
+  Wn.forEach(function (row) { row.forEach(function (v) {
+    var d = document.createElement("div"); d.style.background = viridis(v); d.textContent = v.toFixed(2); grid.appendChild(d);
+  }); });
+  var flat = W.reduce(function (a, r) { return a.concat(r); }, []);
+  document.getElementById("kernVals").innerHTML =
+    "raw w<sub>min</sub> = <b>" + Math.min.apply(null, flat).toFixed(2) + "</b> · w<sub>max</sub> = <b>" +
+    Math.max.apply(null, flat).toFixed(2) + "</b><br>cells show normalised values in [0, 1]";
+
+  var A = reluMap(conv2d(X, W, 0));
+  var An = normTo01(A);
+  drawMagma(document.getElementById("outC"), An);
+  var aflat = A.reduce(function (a, r) { return a.concat(r); }, []);
+  var active = aflat.filter(function (v) { return v > 0; }).length;
+  document.getElementById("outVals").innerHTML =
+    "feature map size <b>" + A.length + "×" + A[0].length + "</b> · max response <b>" +
+    Math.max.apply(null, aflat).toFixed(2) + "</b> · active (ReLU &gt; 0) <b>" + active + " / " + aflat.length + "</b>";
+
+  // depth view: edge energy, progressively pooled (illustrative abstraction)
+  var d = DEPTHS[state.depth];
+  document.getElementById("depthLabel").textContent = d.label;
+  var view;
+  if (state.depth === 0) view = X;
+  else {
+    var e1 = reluMap(conv2d(X, FILTERS[0].k, 0)), e2 = reluMap(conv2d(X, FILTERS[1].k, 0));
+    view = e1.map(function (r, i) { return r.map(function (v, j) { return v + e2[i][j]; }); });
+    if (d.pool > 1) view = maxPool(view, d.pool);
+    view = normTo01(view);
+    if (state.depth >= 4) view = view.map(function (r) { return r.map(function (v) { return v > 0.55 ? v : 0; }); });
+  }
+  drawMagma(document.getElementById("depthC"), state.depth === 0 ? view : view);
+  document.getElementById("depthExplain").innerHTML =
+    "<span class='keeps'>Keeps:</span> " + d.keeps + "<br><span class='drops'>Discards:</span> " + d.drops;
+
+  document.querySelectorAll("#patBtns button").forEach(function (b, i) { b.classList.toggle("active", i === state.pat); });
+  document.querySelectorAll("#filtBtns button").forEach(function (b, i) { b.classList.toggle("active", i === state.filt); });
+}
+
+PATTERNS.forEach(function (p, i) {
+  var b = document.createElement("button"); b.textContent = p.name;
+  b.onclick = function () { state.pat = i; render(); };
+  document.getElementById("patBtns").appendChild(b);
+});
+FILTERS.forEach(function (f, i) {
+  var b = document.createElement("button"); b.textContent = f.name;
+  b.onclick = function () { state.filt = i; render(); };
+  document.getElementById("filtBtns").appendChild(b);
+});
+document.getElementById("depth").addEventListener("input", function (e) { state.depth = +e.target.value; render(); });
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Padding & Stride Calculator — CNN Output Size</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; padding: 24px; }
+  h1 { font-size: 1.5rem; margin-bottom: 6px; }
+  h1 span { color: #38bdf8; }
+  .sub { color: #94a3b8; margin-bottom: 20px; font-size: 0.95rem; line-height: 1.5; max-width: 1000px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 1150px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: #0b1220; border: 1px solid #1e293b; border-radius: 12px; padding: 20px; }
+  .card h2 { font-size: 1.05rem; color: #38bdf8; margin-bottom: 14px; }
+  label { display: block; font-size: 0.88rem; color: #94a3b8; margin-bottom: 4px; }
+  .val { color: #e2e8f0; font-weight: 700; }
+  input[type=range] { width: 100%; margin: 6px 0 14px; accent-color: #38bdf8; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .presets button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 0.83rem; }
+  .presets button:hover { border-color: #38bdf8; color: #38bdf8; }
+  .presets button.active { border-color: #fbbf24; color: #fbbf24; }
+  .big { font-size: 2rem; font-weight: 800; color: #fbbf24; margin: 8px 0 2px; }
+  .formula { font-size: 0.95rem; color: #94a3b8; line-height: 1.6; }
+  .formula b { color: #e2e8f0; }
+  .steps { background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 12px 14px; margin: 12px 0; font-family: 'Consolas', monospace; font-size: 0.88rem; line-height: 1.7; color: #cbd5e1; white-space: pre-wrap; }
+  .steps .hl { color: #4ade80; font-weight: 700; }
+  .steps .warn { color: #fbbf24; font-weight: 700; }
+  .note { font-size: 0.85rem; color: #94a3b8; line-height: 1.5; margin-top: 10px; }
+  .note b { color: #4ade80; }
+  .note .w { color: #fbbf24; font-weight: 700; }
+  .chain { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0 4px; }
+  .box { background: #1e293b; border: 1.5px solid #38bdf8; border-radius: 8px; padding: 8px 12px; text-align: center; min-width: 64px; }
+  .box .sz { font-size: 1.05rem; font-weight: 800; color: #e2e8f0; }
+  .box .lb { font-size: 0.68rem; color: #94a3b8; }
+  .arrow { color: #38bdf8; font-size: 1.1rem; font-weight: 700; }
+  .rowlabel { font-size: 0.85rem; color: #94a3b8; margin-top: 14px; }
+  .rowlabel b { color: #e2e8f0; }
+  .footer { color: #64748b; font-size: 0.82rem; margin-top: 20px; max-width: 1150px; line-height: 1.5; }
+  .modebtns { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+  .modebtns button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-size: 0.88rem; }
+  .modebtns button:hover { border-color: #38bdf8; color: #38bdf8; }
+  .modebtns button.active { border-color: #4ade80; color: #4ade80; }
+</style>
+</head>
+<body>
+<h1><span>Padding &amp; Strides</span> — CNN output-size calculator</h1>
+<p class="sub">One formula runs everything in this video: <b>output = ⌊(n + 2p − f) / s⌋ + 1</b> — input size <b>n</b>, filter size <b>f</b>, padding <b>p</b>, stride <b>s</b>. Drag the sliders, or click a preset to replay every worked example from the video. Then run the layer-chain simulator to see three 3×3 layers shrink (or preserve) a 28×28 MNIST input.</p>
+
+<div class="grid">
+  <div class="card">
+    <h2>1 · Output-size calculator: ⌊(n + 2p − f) / s⌋ + 1</h2>
+    <div class="presets" id="presets">
+      <button data-preset="0">5×5, f=3 → 3×3 (plain)</button>
+      <button data-preset="1">5×5, f=3, p=1 → 5×5</button>
+      <button data-preset="2">7×7, f=3, s=2 → 3×3</button>
+      <button data-preset="3">7×7, f=3, p=1, s=2 → 4×4</button>
+      <button data-preset="4">6×6, f=3, s=2 → 2.5 → 2×2</button>
+      <button data-preset="5">28×28, f=3, p=1, s=2 → 14×14</button>
+    </div>
+    <label>Input size n: <span class="val" id="nVal">5</span></label>
+    <input type="range" id="n" min="3" max="64" value="5" oninput="update()">
+    <label>Filter size f: <span class="val" id="fVal">3</span></label>
+    <input type="range" id="f" min="1" max="9" step="2" value="3" oninput="update()">
+    <label>Padding p: <span class="val" id="pVal">0</span></label>
+    <input type="range" id="p" min="0" max="4" value="0" oninput="update()">
+    <label>Stride s: <span class="val" id="sVal">1</span></label>
+    <input type="range" id="s" min="1" max="4" value="1" oninput="update()">
+    <div class="steps" id="steps"></div>
+    <div class="big" id="result">3 × 3</div>
+    <div class="formula">feature map size (per side × per side)</div>
+    <p class="note" id="verdict"></p>
+    <p class="note">Keras shortcuts: <b>padding='valid'</b> = p 0 (shrinks every layer); <b>padding='same'</b> = Keras pads so output = input (p 1 for a 3×3 filter). Stride &gt; 1 is called <span class="w">strided convolution</span>.</p>
+  </div>
+
+  <div class="card">
+    <h2>2 · Layer-chain simulator: 3× 3×3 layers on 28×28 (MNIST)</h2>
+    <p class="note" style="margin-top:0">The video's Keras demo: three <b>Conv2D(32, kernel_size=(3,3))</b> layers on a 28×28×1 input. Pick a setting and watch the model summary sizes:</p>
+    <div class="modebtns" id="modes">
+      <button data-mode="valid">padding='valid'</button>
+      <button data-mode="same">padding='same'</button>
+      <button data-mode="stride2">same + strides=(2,2)</button>
+    </div>
+    <div class="rowlabel" id="chainLabel"></div>
+    <div class="chain" id="chain"></div>
+    <div class="steps" id="chainSteps"></div>
+    <p class="note" id="chainNote"></p>
+    <p class="note">Why strides at all? Two reasons from the video: <b>(1)</b> keep only coarse, high-level features and skip fine detail; <b>(2)</b> smaller maps train faster on big datasets — less important today with faster hardware, which is why stride 1 is now the common choice.</p>
+  </div>
+</div>
+
+<p class="footer">From Day 43 — "Padding &amp; Strides in CNN": plain convolution shrinks the image and under-uses border pixels (corner = 1 convolution, centre = several); zero padding fixes both; Keras 'valid' vs 'same'; stride = filter step size; the floor rule skips the last incomplete convolution. Next: Day 44 — Pooling Layer in CNN | MaxPooling.</p>
+
+<script>
+// ---------- Part 1: output-size calculator ----------
+var PRESETS = [
+  { n: 5,  f: 3, p: 0, s: 1, expect: 3,  label: "5x5 + 3x3 plain -> 3x3" },
+  { n: 5,  f: 3, p: 1, s: 1, expect: 5,  label: "5x5 + 3x3 p=1 -> 5x5" },
+  { n: 7,  f: 3, p: 0, s: 2, expect: 3,  label: "7x7 f=3 s=2 -> 3x3" },
+  { n: 7,  f: 3, p: 1, s: 2, expect: 4,  label: "7x7 f=3 p=1 s=2 -> 4x4" },
+  { n: 6,  f: 3, p: 0, s: 2, expect: 2,  label: "6x6 f=3 s=2 -> 2.5 -> 2x2" },
+  { n: 28, f: 3, p: 1, s: 2, expect: 14, label: "28x28 f=3 p=1 s=2 -> 14x14" }
+];
+
+function outSize(n, f, p, s) {
+  return Math.floor((n + 2 * p - f) / s) + 1;
+}
+
+function update() {
+  var n = +document.getElementById('n').value;
+  var f = +document.getElementById('f').value;
+  var p = +document.getElementById('p').value;
+  var s = +document.getElementById('s').value;
+  document.getElementById('nVal').textContent = n;
+  document.getElementById('fVal').textContent = f;
+  document.getElementById('pVal').textContent = p;
+  document.getElementById('sVal').textContent = s;
+
+  var padded = n + 2 * p;
+  var num = padded - f;
+  var raw = num / s;
+  var floored = Math.floor(raw);
+  var out = floored + 1;
+  var isDecimal = (raw !== floored);
+
+  var lines = [];
+  lines.push('output = floor((n + 2p - f) / s) + 1');
+  lines.push('       = floor((' + n + ' + 2*' + p + ' - ' + f + ') / ' + s + ') + 1');
+  if (p > 0) lines.push('padded size = ' + n + ' + ' + (2 * p) + ' = ' + padded + '  (zero border of ' + p + ' on each side)');
+  lines.push('       = floor(' + num + ' / ' + s + ') + 1');
+  lines.push('       = floor(' + raw + ') + 1');
+  if (isDecimal) {
+    lines.push('<span class="warn">decimal! the pixels ran short — floor drops the last incomplete convolution</span>');
+  }
+  lines.push('       = ' + floored + ' + 1 = <span class="hl">' + out + '</span>');
+  document.getElementById('steps').innerHTML = lines.join('\n');
+  document.getElementById('result').textContent = out + ' × ' + out;
+
+  var v = document.getElementById('verdict');
+  if (out < 1) {
+    v.innerHTML = '<span class="w">Filter does not fit:</span> n + 2p (' + padded + ') is smaller than the filter (' + f + '). Increase n or p, or shrink f.';
+  } else if (out === n) {
+    v.innerHTML = 'Output = input (<b>' + n + ' × ' + n + '</b>) — this is what Keras <b>padding=\'same\'</b> does automatically (p = 1 for a 3×3 filter). No size lost.';
+  } else if (out < n) {
+    v.innerHTML = 'Shrinks from <b>' + n + ' × ' + n + '</b> to <b>' + out + ' × ' + out + '</b>.' + (s > 1 ? ' Stride ' + s + ' skips positions, so it shrinks faster — strided convolution.' : ' Every layer loses a border — stack layers and the map keeps shrinking (28 → 26 → 24 → 22 with \'valid\').');
+  } else {
+    v.innerHTML = 'Grows from <b>' + n + ' × ' + n + '</b> to <b>' + out + ' × ' + out + '</b> — padding larger than needed for \'same\'.';
+  }
+}
+
+function applyPreset(i) {
+  var pr = PRESETS[i];
+  document.getElementById('n').value = pr.n;
+  document.getElementById('f').value = pr.f;
+  document.getElementById('p').value = pr.p;
+  document.getElementById('s').value = pr.s;
+  var btns = document.querySelectorAll('#presets button');
+  for (var k = 0; k < btns.length; k++) btns[k].classList.toggle('active', k === i);
+  update();
+}
+document.getElementById('presets').addEventListener('click', function (e) {
+  if (e.target.dataset && e.target.dataset.preset !== undefined) applyPreset(+e.target.dataset.preset);
+});
+
+// ---------- Part 2: layer-chain simulator ----------
+var MODES = {
+  valid:   { label: "padding='valid'  (p = 0, s = 1)", p: 0, s: 1, layers: 3,
+             note: "The (n - f + 1) formula at every layer: 28 → 26 → 24 → 22. Information is lost at every step." },
+  same:    { label: "padding='same'  (p = 1, s = 1)", p: 1, s: 1, layers: 3,
+             note: "Keras pads by 1 automatically: the size stays 28×28 through every layer — no information lost anywhere." },
+  stride2: { label: "padding='same', strides=(2,2)  (p = 1, s = 2)", p: 1, s: 2, layers: 2,
+             note: "The video shows two stride-2 layers: 28 → 14 → 7. Check layer 1: floor((28+2-3)/2)+1 = floor(27/2)+1 = 14. The information shrinks fast." }
+};
+
+function runChain(mode) {
+  var m = MODES[mode];
+  document.getElementById('chainLabel').innerHTML = '<b>' + m.label + '</b> — three 3×3 Conv2D layers, 28×28 input:';
+  var sizes = [28];
+  var cur = 28;
+  var stepLines = [];
+  for (var i = 0; i < m.layers; i++) {
+    var nxt = outSize(cur, 3, m.p, m.s);
+    stepLines.push('layer ' + (i + 1) + ': floor((' + cur + ' + ' + (2 * m.p) + ' - 3) / ' + m.s + ') + 1 = ' + nxt);
+    sizes.push(nxt);
+    cur = nxt;
+  }
+  var html = '';
+  for (var j = 0; j < sizes.length; j++) {
+    if (j > 0) html += '<span class="arrow">→</span>';
+    html += '<div class="box"><div class="sz">' + sizes[j] + '×' + sizes[j] + '</div><div class="lb">' + (j === 0 ? 'input' : 'layer ' + j) + '</div></div>';
+  }
+  document.getElementById('chain').innerHTML = html;
+  document.getElementById('chainSteps').textContent = stepLines.join('\n');
+  document.getElementById('chainNote').innerHTML = m.note;
+  var btns = document.querySelectorAll('#modes button');
+  for (var k = 0; k < btns.length; k++) btns[k].classList.toggle('active', btns[k].dataset.mode === mode);
+}
+document.getElementById('modes').addEventListener('click', function (e) {
+  if (e.target.dataset && e.target.dataset.mode) runChain(e.target.dataset.mode);
+});
+
+applyPreset(0);
+runChain('valid');
+
+// ---------- self-checks (also run under node) ----------
+function chainFrom(mode) {
+  var m = MODES[mode]; var cur = 28; var out = [28];
+  for (var i = 0; i < m.layers; i++) { cur = outSize(cur, 3, m.p, m.s); out.push(cur); }
+  return out;
+}
+var CHECKS = [];
+PRESETS.forEach(function (pr) { CHECKS.push({ got: outSize(pr.n, pr.f, pr.p, pr.s), want: pr.expect, label: pr.label }); });
+CHECKS.push({ got: JSON.stringify(chainFrom('valid')), want: JSON.stringify([28, 26, 24, 22]), label: 'valid chain 28->26->24->22' });
+CHECKS.push({ got: JSON.stringify(chainFrom('same')), want: JSON.stringify([28, 28, 28, 28]), label: 'same chain stays 28' });
+CHECKS.push({ got: JSON.stringify(chainFrom('stride2')), want: JSON.stringify([28, 14, 7]), label: 'same+stride2 chain 28->14->7' });
+CHECKS.push({ got: Math.floor(27 / 2) + 1, want: 14, label: 'floor(27/2)+1 = 14' });
+CHECKS.push({ got: (6 - 3) / 2 + 1, want: 2.5, label: '6,3,s2 raw = 2.5' });
+var failed = CHECKS.filter(function (c) { return c.got !== c.want; });
+if (failed.length) { console.error('DEMO CHECKS FAILED', failed); }
+else { console.log('DEMO CHECKS PASSED (' + CHECKS.length + '): all video examples + chains'); }
+</script>
+</body>
+</html>

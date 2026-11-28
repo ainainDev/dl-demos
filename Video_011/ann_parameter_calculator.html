@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANN Parameter Calculator — Day 11 (Churn)</title>
+<style>
+  body { background:#0f172a; color:#e2e8f0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; margin:0; padding:18px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:#94a3b8; margin:0 0 14px; font-size:14px; line-height:1.6; }
+  .wrap { max-width:860px; margin:0 auto; }
+  .panel { background:#0b1220; border:1px solid #1e293b; border-radius:12px; padding:14px; margin-bottom:14px; }
+  canvas { width:100%; height:300px; display:block; background:#0b1220; border-radius:8px; }
+  label { display:block; font-size:14px; margin:10px 0 4px; }
+  label b { color:#38bdf8; }
+  input[type=range] { width:100%; accent-color:#38bdf8; }
+  input[type=range]:disabled { opacity:.35; }
+  button { background:#38bdf8; color:#0b1220; border:0; border-radius:8px; padding:10px 18px; font-size:15px; font-weight:700; cursor:pointer; margin-right:8px; margin-bottom:6px; }
+  button.ghost { background:transparent; color:#38bdf8; border:1px solid #38bdf8; }
+  .out { font-size:16px; line-height:1.8; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .good { color:#4ade80; font-weight:700; } .warn { color:#fbbf24; font-weight:700; }
+  table { border-collapse:collapse; width:100%; font-size:14px; margin-top:8px; }
+  th, td { border-bottom:1px solid #1e293b; padding:7px 8px; text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:#94a3b8; font-weight:600; }
+  tr.total td { font-weight:700; color:#38bdf8; border-bottom:0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ANN Parameter Calculator — count what backpropagation must learn</h1>
+  <p class="sub">The churn network has <b>11 inputs</b> (the 11 features after one-hot encoding) and <b>1 output</b> (sigmoid: probability the customer leaves). Drag the sliders to change the hidden layers and watch the trainable-parameter count update. Between two layers with <span class="mono">n</span> and <span class="mono">m</span> nodes there are <span class="mono">n &times; m</span> weights plus <span class="mono">m</span> biases (one per node).</p>
+
+  <div class="panel"><canvas id="cv" width="820" height="300"></canvas></div>
+
+  <div class="panel">
+    <p style="margin:0 0 6px">
+      <button id="preset1">First network: 11 &rarr; 3 &rarr; 1</button>
+      <button id="preset2">Improved network: 11 &rarr; 11 &rarr; 11 &rarr; 1</button>
+    </p>
+    <label>Hidden layers: <b id="vhl">1</b></label>
+    <input type="range" id="hl" min="1" max="3" step="1" value="1">
+    <label>Nodes in hidden layer 1 (relu): <b id="vh1">3</b></label>
+    <input type="range" id="h1" min="1" max="20" step="1" value="3">
+    <label>Nodes in hidden layer 2 (relu): <b id="vh2">11</b></label>
+    <input type="range" id="h2" min="1" max="20" step="1" value="11">
+    <label>Nodes in hidden layer 3 (relu): <b id="vh3">11</b></label>
+    <input type="range" id="h3" min="1" max="20" step="1" value="11">
+    <div id="breakdown"></div>
+    <p class="out" id="total"></p>
+  </div>
+
+  <p class="sub">Why it matters: every weight and bias is a number backpropagation has to find. The first network has only 40 of them; the improved one has 276 — more capacity to learn, but also more room to overfit, which is why the video watches the validation loss while training.</p>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+
+function layers() {
+  const n = +$('hl').value;
+  const hs = [+$('h1').value, +$('h2').value, +$('h3').value].slice(0, n);
+  return [11, ...hs, 1];
+}
+function breakdown(ls) {
+  let rows = '', total = 0;
+  for (let l = 1; l < ls.length; l++) {
+    const w = ls[l-1] * ls[l], b = ls[l], sub = w + b;
+    total += sub;
+    rows += `<tr><td>${ls[l-1]} &rarr; ${ls[l]}</td><td>${ls[l-1]} &times; ${ls[l]} = ${w}</td><td>${b}</td><td>${sub}</td></tr>`;
+  }
+  return { rows, total };
+}
+function draw(ls) {
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#0b1220'; ctx.fillRect(0, 0, W, H);
+  const cols = ls.length, gap = W / (cols + 1);
+  const pos = ls.map((n, i) => {
+    const x = gap * (i + 1), shown = Math.min(n, 12);
+    const ys = [];
+    for (let j = 0; j < shown; j++) ys.push(40 + j * (H - 90) / Math.max(shown - 1, 1));
+    return { x, ys, n, shown };
+  });
+  ctx.lineWidth = 1;
+  for (let l = 1; l < cols; l++) {
+    for (const a of pos[l-1].ys) for (const b of pos[l].ys) {
+      ctx.strokeStyle = 'rgba(56,189,248,0.28)';
+      ctx.beginPath(); ctx.moveTo(pos[l-1].x + 11, a); ctx.lineTo(pos[l].x - 11, b); ctx.stroke();
+    }
+  }
+  const names = ['Input\n11 features', 'Hidden 1', 'Hidden 2', 'Hidden 3', 'Output\n1 · sigmoid'];
+  pos.forEach((p, i) => {
+    const isOut = i === cols - 1;
+    p.ys.forEach(y => {
+      ctx.beginPath(); ctx.arc(p.x, y, 10, 0, Math.PI * 2);
+      ctx.fillStyle = '#0b1220'; ctx.fill();
+      ctx.strokeStyle = isOut ? '#4ade80' : (i === 0 ? '#64748b' : '#38bdf8');
+      ctx.lineWidth = 2; ctx.stroke();
+    });
+    if (p.n > p.shown) {
+      ctx.fillStyle = '#94a3b8'; ctx.font = '13px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText('⋮  ' + p.n + ' nodes', p.x, H - 38);
+    }
+    ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'center';
+    const label = i === 0 ? 'Input · 11' : (isOut ? 'Output · 1' : 'Hidden ' + i + ' · ' + p.n);
+    ctx.fillText(label, p.x, H - 14);
+  });
+}
+function render() {
+  $('vhl').textContent = $('hl').value;
+  $('vh1').textContent = $('h1').value;
+  $('vh2').textContent = $('h2').value;
+  $('vh3').textContent = $('h3').value;
+  $('h2').disabled = +$('hl').value < 2;
+  $('h3').disabled = +$('hl').value < 3;
+  const ls = layers();
+  const { rows, total } = breakdown(ls);
+  $('breakdown').innerHTML =
+    `<table><tr><th>Layer pair</th><th>Weights</th><th>Biases</th><th>Subtotal</th></tr>${rows}` +
+    `<tr class="total"><td>Total</td><td></td><td></td><td>${total}</td></tr></table>`;
+  $('total').innerHTML = `Architecture: <span class="mono">${ls.join(' &rarr; ')}</span> &nbsp;·&nbsp; ` +
+    `<span class="good">${total} trainable parameters</span>`;
+  draw(ls);
+}
+['hl','h1','h2','h3'].forEach(id => $(id).addEventListener('input', render));
+$('preset1').onclick = () => { $('hl').value = 1; $('h1').value = 3; render(); };
+$('preset2').onclick = () => { $('hl').value = 2; $('h1').value = 11; $('h2').value = 11; render(); };
+render();
+</script>
+</body>
+</html>

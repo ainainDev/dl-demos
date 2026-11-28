@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Keras Tuner Simulator — Day 39</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; padding: 20px; }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; margin-bottom: 4px; }
+  .sub { color: #94a3b8; font-size: 0.88rem; margin-bottom: 16px; line-height: 1.5; }
+  .panel { background: #0b1220; border: 1px solid #1e293b; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .panel h2 { font-size: 0.95rem; color: #38bdf8; margin-bottom: 10px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  label { display: block; font-size: 0.82rem; color: #94a3b8; margin-bottom: 4px; }
+  select, input[type=range] { width: 100%; }
+  select { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 7px; font-size: 0.9rem; }
+  .val { color: #38bdf8; font-weight: 700; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  button { background: #38bdf8; color: #082f49; border: none; border-radius: 7px; padding: 9px 18px; font-weight: 700; cursor: pointer; font-size: 0.9rem; }
+  button.secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+  button:hover { filter: brightness(1.12); }
+  .score { font-size: 1.6rem; font-weight: 800; color: #4ade80; }
+  .note { font-size: 0.8rem; color: #94a3b8; line-height: 1.55; margin-top: 8px; }
+  .note b { color: #fbbf24; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  th { text-align: left; color: #38bdf8; padding: 6px 8px; border-bottom: 1px solid #1e293b; }
+  td { padding: 6px 8px; border-bottom: 1px solid #111c30; }
+  tr.best td { color: #4ade80; font-weight: 700; }
+  .bar { height: 8px; border-radius: 4px; background: #1e293b; overflow: hidden; min-width: 90px; }
+  .bar > div { height: 100%; background: #38bdf8; }
+  tr.best .bar > div { background: #4ade80; }
+  .tag { font-size: 0.68rem; border: 1px solid #fbbf24; color: #fbbf24; border-radius: 4px; padding: 1px 5px; margin-left: 6px; white-space: nowrap; }
+  .tag.video { border-color: #4ade80; color: #4ade80; }
+  .code { font-family: Consolas, monospace; font-size: 0.78rem; background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 10px; white-space: pre-wrap; color: #cbd5e1; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 Keras Tuner Simulator — Day 39</h1>
+  <p class="sub">Pick hyperparameters by hand, or let a simulated <code>RandomSearch</code> rank trials for you — just like <code>build_model(hp)</code> + <code>tuner.search()</code> in the video. Scores marked <span class="tag video">from video</span> are the numbers reported on the Pima Indians Diabetes dataset; everything else is <b style="color:#fbbf24">simulated / illustrative</b>.</p>
+
+  <div class="panel">
+    <h2>1 · Build one model by hand</h2>
+    <div class="grid">
+      <div>
+        <label>Optimizer — <code>hp.Choice('optimizer', …)</code></label>
+        <select id="opt">
+          <option value="adam">adam</option>
+          <option value="sgd">sgd</option>
+          <option value="rmsprop" selected>rmsprop</option>
+          <option value="adadelta">adadelta</option>
+        </select>
+      </div>
+      <div>
+        <label>Units — <code>hp.Int('units', 8, 128, step=8)</code>: <span class="val" id="unitsVal">32</span></label>
+        <input type="range" id="units" min="8" max="128" step="8" value="32">
+      </div>
+      <div>
+        <label>Layers — <code>hp.Int('num_layers', 1, 10)</code>: <span class="val" id="layersVal">1</span></label>
+        <input type="range" id="layers" min="1" max="10" step="1" value="1">
+      </div>
+      <div>
+        <label>Dropout — <code>hp.Choice('dropout', [0.1 … 0.9])</code>: <span class="val" id="dropVal">0.1</span></label>
+        <input type="range" id="drop" min="0.1" max="0.9" step="0.1" value="0.1">
+      </div>
+    </div>
+    <div class="row">
+      <button id="trainBtn">Train this model (10 epochs)</button>
+      <button id="baselineBtn" class="secondary">Load video baseline (32 units, Adam)</button>
+    </div>
+    <div id="manualOut" style="margin-top:12px;"></div>
+  </div>
+
+  <div class="panel">
+    <h2>2 · Run a simulated RandomSearch</h2>
+    <label>max_trials: <span class="val" id="trialsVal">5</span> (the video used 5 for the optimizer search)</label>
+    <input type="range" id="trials" min="3" max="12" step="1" value="5">
+    <div class="row">
+      <button id="searchBtn">tuner.search() — run trials</button>
+    </div>
+    <div id="searchOut" style="margin-top:12px;"></div>
+    <p class="note"><b>How the simulation works:</b> two anchor points come straight from the video's optimizer trials at 10 epochs — Adam ≈ 0.53 and RMSprop ≈ 0.70 (32 units, 1 layer). Wider layers (best 112–128 in the video) add a small bonus, extra layers help slightly, and dropout near the video's suggested 0.1 is favoured; a little random noise is added per trial. Retraining the winner longer is what took the video from ~0.70 to ~0.80.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Video anchors (Pima Indians Diabetes)</h2>
+    <table>
+      <tr><th>Model</th><th>Accuracy</th></tr>
+      <tr><td>Baseline — 32 units, Adam, 10 epochs</td><td>~0.70 <span class="tag video">from video</span></td></tr>
+      <tr><td>Baseline — 100 epochs</td><td>~0.81 <span class="tag video">from video</span></td></tr>
+      <tr><td>Optimizer trial — Adam</td><td>~0.53 <span class="tag video">from video</span></td></tr>
+      <tr><td>Optimizer trial — RMSprop (best)</td><td>~0.70 <span class="tag video">from video</span></td></tr>
+      <tr><td>Best model retrained (100 epochs, initial_epoch=5)</td><td>~0.80 <span class="tag video">from video</span></td></tr>
+      <tr><td>Fully tuned model</td><td>0.80–0.82 <span class="tag video">from video</span></td></tr>
+    </table>
+    <div class="code">def build_model(hp):
+    model = Sequential()
+    model.add(Dense(hp.Int('units', 8, 128, step=8), activation='relu', input_dim=8))
+    model.add(Dense(1, activation='sigmoid'))
+    model.compile(optimizer=hp.Choice('optimizer', ['adam','sgd','rmsprop','adadelta']),
+                  loss='binary_crossentropy', metrics=['accuracy'])
+    return model
+
+tuner = kt.RandomSearch(build_model, objective='val_accuracy', max_trials=5)
+tuner.search(X_train, y_train, epochs=10, validation_data=(X_test, y_test))</div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+// Anchors from the video (optimizer trials, 32 units, 1 layer, 10 epochs)
+var ANCHOR = { adam: 0.53, rmsprop: 0.70, sgd: 0.62, adadelta: 0.58 }; // sgd/adadelta: simulated
+
+function simulate(opt, units, layers, drop, noise) {
+  var base = ANCHOR[opt];
+  // Width bonus: video found best at 112-128 units; scale 32 -> +0, 128 -> +0.07
+  var widthBonus = Math.max(0, (units - 32) / 96) * 0.07;
+  // Depth bonus: mild, saturating
+  var depthBonus = Math.min(layers - 1, 4) * 0.008;
+  // Dropout: video suggested 0.1; penalise distance from 0.1
+  var dropPenalty = Math.abs(drop - 0.1) * 0.06;
+  var score = base + widthBonus + depthBonus - dropPenalty;
+  if (noise) score += (Math.random() - 0.5) * 0.04;
+  return Math.max(0.40, Math.min(0.86, score));
+}
+
+function isAnchor(opt, units, layers) {
+  return units === 32 && layers === 1 && (opt === "adam" || opt === "rmsprop");
+}
+
+function fmt(x) { return x.toFixed(2); }
+
+function readControls() {
+  return {
+    opt: document.getElementById("opt").value,
+    units: parseInt(document.getElementById("units").value, 10),
+    layers: parseInt(document.getElementById("layers").value, 10),
+    drop: parseFloat(document.getElementById("drop").value)
+  };
+}
+
+function syncLabels() {
+  document.getElementById("unitsVal").textContent = document.getElementById("units").value;
+  document.getElementById("layersVal").textContent = document.getElementById("layers").value;
+  document.getElementById("dropVal").textContent = parseFloat(document.getElementById("drop").value).toFixed(1);
+  document.getElementById("trialsVal").textContent = document.getElementById("trials").value;
+}
+
+["units", "layers", "drop", "trials"].forEach(function (id) {
+  document.getElementById(id).addEventListener("input", syncLabels);
+});
+syncLabels();
+
+document.getElementById("baselineBtn").addEventListener("click", function () {
+  document.getElementById("opt").value = "adam";
+  document.getElementById("units").value = 32;
+  document.getElementById("layers").value = 1;
+  document.getElementById("drop").value = 0.1;
+  syncLabels();
+  document.getElementById("manualOut").innerHTML =
+    '<p class="note">Video baseline loaded: 32 units, Adam, 1 hidden layer. In the video this scored <b>~0.70 at 10 epochs</b> and ~0.81 at 100 epochs. Now press <b>Train</b> — then switch the optimizer to RMSprop and compare.</p>';
+});
+
+document.getElementById("trainBtn").addEventListener("click", function () {
+  var c = readControls();
+  var anchor = isAnchor(c.opt, c.units, c.layers);
+  var score = anchor ? ANCHOR[c.opt] : simulate(c.opt, c.units, c.layers, c.drop, true);
+  var tag = anchor ? '<span class="tag video">from video</span>' : '<span class="tag">simulated</span>';
+  var hint = "";
+  if (c.opt === "adam" && c.units === 32) {
+    hint = "In the video's optimizer trials Adam managed only ~0.53 — the hand-picked default was the weak choice. Try RMSprop.";
+  } else if (c.opt === "rmsprop") {
+    hint = "RMSprop won the video's optimizer search at ~0.70. Now widen the layer toward 112–128 units, where the video found its best width.";
+  }
+  document.getElementById("manualOut").innerHTML =
+    '<div class="score">' + fmt(score) + '</div>' +
+    '<p class="note">val_accuracy for optimizer=<b>' + c.opt + '</b>, units=<b>' + c.units + '</b>, layers=<b>' + c.layers + '</b>, dropout=<b>' + c.drop.toFixed(1) + '</b> (10 epochs) ' + tag + '</p>' +
+    (hint ? '<p class="note">' + hint + '</p>' : "");
+});
+
+document.getElementById("searchBtn").addEventListener("click", function () {
+  var n = parseInt(document.getElementById("trials").value, 10);
+  var opts = ["adam", "sgd", "rmsprop", "adadelta"];
+  var trials = [];
+  for (var i = 0; i < n; i++) {
+    var opt = opts[Math.floor(Math.random() * opts.length)];
+    var units = 8 + 8 * Math.floor(Math.random() * 16); // 8..128 step 8
+    var layers = 1 + Math.floor(Math.random() * 5);      // 1..5 (video searched 1..10)
+    var drop = 0.1 * (1 + Math.floor(Math.random() * 9)); // 0.1..0.9
+    trials.push({ opt: opt, units: units, layers: layers, drop: drop,
+                  score: simulate(opt, units, layers, drop, true) });
+  }
+  trials.sort(function (a, b) { return b.score - a.score; });
+
+  var html = '<table><tr><th>#</th><th>optimizer</th><th>units</th><th>layers</th><th>dropout</th><th>val_accuracy</th><th></th></tr>';
+  trials.forEach(function (t, i) {
+    var best = i === 0;
+    html += '<tr' + (best ? ' class="best"' : '') + '><td>' + (i + 1) + '</td><td>' + t.opt + '</td><td>' + t.units +
+      '</td><td>' + t.layers + '</td><td>' + t.drop.toFixed(1) + '</td><td>' + fmt(t.score) +
+      '</td><td><div class="bar"><div style="width:' + Math.round(t.score * 100) + '%"></div></div></td></tr>';
+  });
+  html += '</table>';
+  var b = trials[0];
+  html += '<p class="note"><b>get_best_hyperparameters()</b> → optimizer=' + b.opt + ', units=' + b.units + ', layers=' + b.layers + ', dropout=' + b.drop.toFixed(1) +
+    ' (simulated score ' + fmt(b.score) + '). In the video, retraining the winner for 100 epochs with <code>initial_epoch=5</code> lifted accuracy to ~0.80, and the fully tuned model reached 0.80–0.82.</p>';
+  document.getElementById("searchOut").innerHTML = html;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 23 — Feature Scaling Explorer</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --line:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:14px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:flex-end; }
+  .ctl label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  .ctl output { color:var(--accent); font-weight:700; }
+  .seg { display:flex; gap:6px; }
+  .seg button, .btn { background:#1e293b; color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:8px 14px; cursor:pointer; font-size:14px; }
+  .seg button.active { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:700; }
+  .btn.primary { background:var(--accent); color:#082f49; font-weight:700; border-color:var(--accent); }
+  .btn:disabled { opacity:.45; cursor:default; }
+  input[type=range] { width:200px; accent-color:var(--accent); }
+  input[type=number] { width:96px; background:#1e293b; color:var(--text);
+    border:1px solid var(--line); border-radius:6px; padding:6px; }
+  .presets { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .presets button { background:#1e293b; color:var(--text); border:1px dashed var(--line);
+    border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  .presets button:hover { border-color:var(--accent); color:var(--accent); }
+  canvas { width:100%; display:block; border-radius:8px; background:#0b1220; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .stat { background:#111c33; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:20px; font-weight:700; margin-top:2px; }
+  .legend { font-size:13px; color:var(--muted); margin-top:10px; line-height:1.7; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  .note { font-size:13px; color:var(--muted); line-height:1.6; }
+  .note b { color:var(--text); }
+  table { width:100%; border-collapse:collapse; font-size:14px; margin-top:8px; }
+  th, td { border:1px solid var(--line); padding:8px 10px; text-align:left; }
+  th { background:#111c33; color:var(--muted); font-weight:600; }
+  td.num { font-variant-numeric:tabular-nums; font-weight:700; }
+  .formula { font-size:14px; color:var(--muted); margin:6px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Feature Scaling — MinMax vs Standard</h1>
+  <p class="sub">Day 23 · CampusX 100 Days of Deep Learning · Social Network Ads example: Age (0–70) vs Estimated Salary (tens of thousands to lakhs)</p>
+
+  <div class="card">
+    <h2>1 · Scale a raw value</h2>
+    <div class="controls">
+      <div class="ctl"><label>Age <output id="ageOut">35</output></label>
+        <input type="range" id="age" min="0" max="70" step="1" value="35">
+      </div>
+      <div class="ctl"><label>Estimated Salary <output id="salOut">70,000</output></label>
+        <input type="range" id="salary" min="10000" max="200000" step="1000" value="70000">
+      </div>
+      <div class="ctl"><label>CGPA (known min/max example) <output id="cgpaOut">7.5</output></label>
+        <input type="range" id="cgpa" min="0" max="10" step="0.1" value="7.5">
+      </div>
+    </div>
+    <div class="controls" style="margin-top:14px">
+      <div class="ctl"><label>Age min / max</label>
+        <input type="number" id="ageMin" value="0"> <input type="number" id="ageMax" value="70">
+      </div>
+      <div class="ctl"><label>Age mean / std</label>
+        <input type="number" id="ageMean" value="35"> <input type="number" id="ageStd" value="15">
+      </div>
+      <div class="ctl"><label>Salary min / max</label>
+        <input type="number" id="salMin" value="15000"> <input type="number" id="salMax" value="150000">
+      </div>
+      <div class="ctl"><label>Salary mean / std</label>
+        <input type="number" id="salMean" value="70000"> <input type="number" id="salStd" value="40000">
+      </div>
+    </div>
+    <div class="presets">
+      <span style="color:var(--muted);font-size:13px;align-self:center;">Presets:</span>
+      <button data-preset="video">Video example — Age 0–70, Salary in lakhs</button>
+      <button data-preset="cgpa">CGPA 0–10 — known min/max → normalise</button>
+      <button data-preset="edges">Edge check — min, mean, max</button>
+    </div>
+    <table>
+      <tr><th>Feature (raw)</th><th>MinMax: (x − min) / (max − min) → [0, 1]</th><th>Standard: (x − mean) / std → mean 0, std 1</th></tr>
+      <tr><td>Age = <span id="tAgeRaw">35</span></td><td class="num" id="tAgeMinMax">—</td><td class="num" id="tAgeStd">—</td></tr>
+      <tr><td>Salary = <span id="tSalRaw">70,000</span></td><td class="num" id="tSalMinMax">—</td><td class="num" id="tSalStd">—</td></tr>
+      <tr><td>CGPA = <span id="tCgpaRaw">7.5</span> (min 0, max 10)</td><td class="num" id="tCgpaMinMax">—</td><td>— (use MinMax: min/max known)</td></tr>
+    </table>
+    <p class="formula">Ranges Age 0–70 and CGPA 0–10 are from the video. Mean/std defaults and the exact Salary min/max are illustrative values inside the video's "tens of thousands to lakhs" description — edit them to match your own data. Rule from the video: known min/max → normalise; otherwise standardise (and standardise normally distributed features).</p>
+  </div>
+
+  <div class="card">
+    <h2>2 · Why it matters: descent on elongated vs circular contours</h2>
+    <div class="controls">
+      <div class="ctl"><label>Features</label>
+        <div class="seg" id="modeSeg">
+          <button data-m="unscaled" class="active">Unscaled — elongated</button>
+          <button data-m="scaled">Scaled — circular</button>
+        </div>
+      </div>
+      <div class="ctl"><label>Learning rate η <output id="lrOut">0.060</output></label>
+        <input type="range" id="lr" min="0.01" max="0.10" step="0.005" value="0.06">
+      </div>
+      <div class="ctl"><label>Steps</label>
+        <input type="number" id="steps" min="5" max="120" value="40">
+      </div>
+      <button class="btn primary" id="runBtn">▶ Run descent</button>
+      <button class="btn" id="resetBtn">Reset</button>
+    </div>
+    <div style="margin-top:14px"><canvas id="surface" width="920" height="460"></canvas></div>
+    <div class="legend">
+      <span><i class="dot" style="background:#f43f5e"></i>Unscaled — zigzag across the narrow valley</span> &nbsp;
+      <span><i class="dot" style="background:#4ade80"></i>Scaled — direct path</span> &nbsp;
+      <span><i class="dot" style="background:#fbbf24"></i>Start (2.0, 1.5)</span> &nbsp;
+      <span><i class="dot" style="background:#4ade80"></i>★ Optimum (0, 0)</span>
+    </div>
+    <div class="stats" style="margin-top:12px">
+      <div class="stat"><div class="k">Steps done</div><div class="v" id="stSteps">0 / 40</div></div>
+      <div class="stat"><div class="k">Current loss</div><div class="v" id="stLoss">—</div></div>
+      <div class="stat"><div class="k">Distance to optimum</div><div class="v" id="stDist">—</div></div>
+      <div class="stat"><div class="k">Current weights (w₁, w₂)</div><div class="v" id="stW" style="font-size:16px">—</div></div>
+    </div>
+    <p class="note" style="margin:12px 0 0">Unscaled loss L = ½·(w₁² + 25·w₂²) gives elongated contours; scaled loss L = ½·(w₁² + w₂²) gives circular contours.
+      Video numbers (same model both times — 1 hidden layer of 128 ReLU neurons, sigmoid output, binary cross-entropy, Adam, 100 epochs):
+      <b>without scaling</b> validation accuracy oscillates about <b>0.44–0.60</b> and never crosses 0.60;
+      <b>with StandardScaler</b> it climbs steadily and <b>crosses 90%</b> quickly. Scaling changes only the scale, not the shape of the data.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- scaling formulas from the video ----
+function minmax(x, min, max) { return (x - min) / (max - min); }
+function standard(x, mean, std) { return (x - mean) / std; }
+
+// ---- loss surfaces: unscaled elongated vs scaled circular ----
+function lossOf(w, mode) {
+  return mode === "unscaled" ? 0.5 * (w[0] * w[0] + 25 * w[1] * w[1])
+                             : 0.5 * (w[0] * w[0] + w[1] * w[1]);
+}
+function gradOf(w, mode) {
+  return mode === "unscaled" ? [w[0], 25 * w[1]] : [w[0], w[1]];
+}
+
+const START = [2.0, 1.5];
+let mode = "unscaled";
+let timer = null, path = [], losses = [], stepIdx = 0, totalSteps = 40;
+
+const $ = id => document.getElementById(id);
+const surface = $("surface"), sctx = surface.getContext("2d");
+const XMIN = -2.4, XMAX = 2.4, YMIN = -2.0, YMAX = 2.0;
+
+function num(id) { return parseFloat($(id).value); }
+function fmt(n) { return n.toLocaleString("en-IN"); }
+
+// ---- part 1: live scaling table ----
+function updateScaling() {
+  const age = num("age"), sal = num("salary"), cgpa = num("cgpa");
+  $("ageOut").textContent = age;
+  $("salOut").textContent = fmt(sal);
+  $("cgpaOut").textContent = cgpa.toFixed(1);
+  $("tAgeRaw").textContent = age;
+  $("tSalRaw").textContent = fmt(sal);
+  $("tCgpaRaw").textContent = cgpa.toFixed(1);
+  $("tAgeMinMax").textContent = minmax(age, num("ageMin"), num("ageMax")).toFixed(4);
+  $("tAgeStd").textContent = standard(age, num("ageMean"), num("ageStd")).toFixed(4);
+  $("tSalMinMax").textContent = minmax(sal, num("salMin"), num("salMax")).toFixed(4);
+  $("tSalStd").textContent = standard(sal, num("salMean"), num("salStd")).toFixed(4);
+  $("tCgpaMinMax").textContent = minmax(cgpa, 0, 10).toFixed(4);
+}
+
+// ---- part 2: contour canvas ----
+function toPx(w) {
+  return [(w[0] - XMIN) / (XMAX - XMIN) * surface.width,
+          surface.height - (w[1] - YMIN) / (YMAX - YMIN) * surface.height];
+}
+
+function drawSurface(upto) {
+  sctx.clearRect(0, 0, surface.width, surface.height);
+  const cw = 46, ch = 23;
+  for (let i = 0; i < cw; i++) for (let j = 0; j < ch; j++) {
+    const w = [XMIN + (i + 0.5) / cw * (XMAX - XMIN), YMIN + (j + 0.5) / ch * (YMAX - YMIN)];
+    const t = Math.min(1, lossOf(w, mode) / 9);
+    const r = Math.round(15 + 40 * t), g = Math.round(23 + 70 * t), b = Math.round(42 + 90 * t);
+    sctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
+    sctx.fillRect(i / cw * surface.width, surface.height - (j + 1) / ch * surface.height,
+                  surface.width / cw + 1, surface.height / ch + 1);
+  }
+  sctx.strokeStyle = "rgba(56,189,248,0.35)"; sctx.lineWidth = 1;
+  [0.5, 1, 2, 3, 4, 5, 6, 8].forEach(function (L) {
+    sctx.beginPath();
+    for (let a = 0; a <= 64; a++) {
+      const th = a / 64 * 2 * Math.PI, r = Math.sqrt(2 * L);
+      const w = mode === "unscaled" ? [r * Math.cos(th), r / 5 * Math.sin(th)]
+                                    : [r * Math.cos(th), r * Math.sin(th)];
+      const p = toPx(w); a === 0 ? sctx.moveTo(p[0], p[1]) : sctx.lineTo(p[0], p[1]);
+    }
+    sctx.closePath(); sctx.stroke();
+  });
+  let s = toPx(START);
+  sctx.fillStyle = "#fbbf24"; sctx.strokeStyle = "#fff"; sctx.lineWidth = 2;
+  sctx.beginPath(); sctx.arc(s[0], s[1], 8, 0, 7); sctx.fill(); sctx.stroke();
+  sctx.fillStyle = "#e2e8f0"; sctx.font = "13px system-ui";
+  sctx.fillText("start (2.0, 1.5)", s[0] + 12, s[1] - 8);
+  let m = toPx([0, 0]);
+  sctx.fillStyle = "#4ade80"; sctx.beginPath(); sctx.arc(m[0], m[1], 7, 0, 7); sctx.fill(); sctx.stroke();
+  sctx.fillStyle = "#e2e8f0"; sctx.fillText("optimum", m[0] + 12, m[1] + 4);
+  if (path.length > 1) {
+    const col = mode === "unscaled" ? "#f43f5e" : "#4ade80";
+    sctx.strokeStyle = col; sctx.lineWidth = 2.5; sctx.beginPath();
+    path.slice(0, upto + 1).forEach(function (w, i) {
+      const p = toPx(w); i === 0 ? sctx.moveTo(p[0], p[1]) : sctx.lineTo(p[0], p[1]);
+    });
+    sctx.stroke();
+    sctx.fillStyle = col;
+    path.slice(0, upto + 1).forEach(function (w) {
+      const p = toPx(w); sctx.beginPath(); sctx.arc(p[0], p[1], 3, 0, 7); sctx.fill();
+    });
+  }
+}
+
+function computeRun() {
+  const lr = parseFloat($("lr").value);
+  totalSteps = parseInt($("steps").value, 10);
+  let w = [START[0], START[1]];
+  path = [[w[0], w[1]]]; losses = [lossOf(w, mode)];
+  for (let s = 0; s < totalSteps; s++) {
+    const g = gradOf(w, mode);
+    w = [w[0] - lr * g[0], w[1] - lr * g[1]];
+    w = [Math.max(XMIN, Math.min(XMAX, w[0])), Math.max(YMIN, Math.min(YMAX, w[1]))];
+    path.push([w[0], w[1]]); losses.push(lossOf(w, mode));
+  }
+}
+
+function updateStats() {
+  $("stSteps").textContent = stepIdx + " / " + totalSteps;
+  if (stepIdx > 0) {
+    const w = path[stepIdx];
+    $("stLoss").textContent = losses[stepIdx].toFixed(4);
+    $("stDist").textContent = Math.sqrt(w[0] * w[0] + w[1] * w[1]).toFixed(4);
+    $("stW").textContent = "(" + w[0].toFixed(3) + ", " + w[1].toFixed(3) + ")";
+  }
+}
+
+function stopTimer() { if (timer) { clearInterval(timer); timer = null; } $("runBtn").disabled = false; }
+
+function run() {
+  stopTimer(); computeRun();
+  stepIdx = 0; drawSurface(0); updateStats();
+  $("runBtn").disabled = true;
+  timer = setInterval(function () {
+    stepIdx++; drawSurface(stepIdx); updateStats();
+    if (stepIdx >= totalSteps) stopTimer();
+  }, 60);
+}
+
+function resetRun() {
+  stopTimer();
+  totalSteps = parseInt($("steps").value, 10);
+  stepIdx = 0; path = [[START[0], START[1]]]; losses = [lossOf(START, mode)];
+  drawSurface(0);
+  $("stSteps").textContent = "0 / " + totalSteps;
+  $("stLoss").textContent = "—"; $("stDist").textContent = "—"; $("stW").textContent = "—";
+}
+
+function setModeUI() {
+  document.querySelectorAll("#modeSeg button").forEach(function (b) {
+    b.classList.toggle("active", b.dataset.m === mode);
+  });
+}
+
+["age", "salary", "cgpa", "ageMin", "ageMax", "ageMean", "ageStd",
+ "salMin", "salMax", "salMean", "salStd"].forEach(function (id) {
+  $(id).addEventListener("input", updateScaling);
+});
+document.querySelectorAll("#modeSeg button").forEach(function (b) {
+  b.addEventListener("click", function () { mode = b.dataset.m; setModeUI(); resetRun(); });
+});
+$("lr").addEventListener("input", function (e) { $("lrOut").textContent = parseFloat(e.target.value).toFixed(3); });
+$("steps").addEventListener("change", resetRun);
+$("runBtn").addEventListener("click", run);
+$("resetBtn").addEventListener("click", function () {
+  mode = "unscaled"; setModeUI();
+  $("lr").value = 0.06; $("lrOut").textContent = "0.060";
+  $("steps").value = 40; resetRun();
+});
+document.querySelectorAll("[data-preset]").forEach(function (b) {
+  b.addEventListener("click", function () {
+    if (b.dataset.preset === "video") {
+      $("age").value = 35; $("salary").value = 70000; $("cgpa").value = 7.5;
+      $("ageMin").value = 0; $("ageMax").value = 70; $("ageMean").value = 35; $("ageStd").value = 15;
+      $("salMin").value = 15000; $("salMax").value = 150000; $("salMean").value = 70000; $("salStd").value = 40000;
+    }
+    if (b.dataset.preset === "cgpa") { $("cgpa").value = 7.5; }
+    if (b.dataset.preset === "edges") {
+      $("age").value = 70; $("salary").value = 150000; $("cgpa").value = 10;
+    }
+    updateScaling();
+  });
+});
+
+updateScaling();
+resetRun();
+</script>
+</body>
+</html>

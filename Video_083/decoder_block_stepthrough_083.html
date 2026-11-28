@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 83 — Decoder Block Step-Through</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--mut:#94a3b8}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt);padding:20px}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:22px;margin:0 0 6px}
+  .sub{color:var(--mut);font-size:14px;margin-bottom:16px;line-height:1.5}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:12px;padding:16px;margin-bottom:14px}
+  .btns{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  button{background:#1e293b;color:var(--txt);border:1px solid #334155;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button:hover{border-color:var(--acc)}
+  button.primary{background:var(--acc);color:#082f49;border-color:var(--acc);font-weight:700}
+  button.active{border-color:var(--warn);color:var(--warn)}
+  .stage-title{font-size:17px;font-weight:700;margin:0 0 6px;color:var(--acc)}
+  .shape{font-family:ui-monospace,Consolas,monospace;background:#020617;border:1px solid #1e293b;border-radius:8px;padding:8px 12px;display:inline-block;margin:6px 0}
+  table{border-collapse:collapse;width:100%;font-size:13px;margin-top:10px}
+  th,td{border:1px solid #1e293b;padding:6px 8px;text-align:center}
+  th{background:#1e293b}
+  td.masked{background:#1a0a0a;color:#7f1d1d}
+  td.visible{background:#0a1f2e;color:var(--acc)}
+  .note{color:var(--mut);font-size:13px;line-height:1.6}
+  .good{color:var(--good)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  .vec{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
+  .cell{font-family:ui-monospace,monospace;font-size:12px;background:#020617;border:1px solid #1e293b;border-radius:6px;padding:4px 7px}
+  .flow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0;font-size:13px}
+  .flow .b{border:1px solid #334155;border-radius:8px;padding:6px 10px;background:#020617}
+  .flow .b.on{border-color:var(--acc);color:var(--acc);font-weight:700}
+  .flow .b.done{border-color:var(--good);color:var(--good)}
+  .flow .arr{color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 Day 83 — Decoder Block Step-Through</h1>
+  <div class="sub">One decoder block, sub-layer by sub-layer. Training example from the video: <b>"We are friends" → "Hum dost hain"</b>. The decoder input is the target shifted right with a start token. Toy vectors below use a stand-in dimension <code>d = 4</code> for display — the real dimensions from the video are <b>512</b> (and <b>2048</b> inside the feed-forward network). All numbers are illustrative, not trained representations.</div>
+
+  <div class="card">
+    <div class="flow" id="flow"></div>
+    <div class="btns">
+      <button id="prevBtn">← Previous</button>
+      <button id="nextBtn" class="primary">Next step →</button>
+      <button id="resetBtn">Reset</button>
+    </div>
+    <div id="stageBox"></div>
+  </div>
+
+  <div class="card">
+    <div class="stage-title">What to watch</div>
+    <div class="note">
+      1) The shape stays <b>positions × 512</b> after every sub-layer — only the feed-forward interior briefly becomes positions × 2048.<br>
+      2) In <b>masked attention</b>, row <i>i</i> lights up only up to column <i>i</i> (position <i>i</i> sees only 1 … <i>i</i>).<br>
+      3) In <b>cross-attention</b>, queries come from the decoder and keys/values from the encoder output — every decoder position can attend to all source positions.<br>
+      4) After each <b>Add &amp; Norm</b>, each vector has mean ≈ 0 and std ≈ 1 (before the learned γ and β).
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- Toy data (d=4 stand-in for 512) ----
+var D = 4;
+var tgtTokens = ["<start>", "Hum", "dost", "hain"];
+var srcTokens = ["We", "are", "friends"];
+// toy embeddings (illustrative)
+var X0 = [
+  [0.5, -0.2, 0.8, 0.1],
+  [1.2, 0.4, -0.6, 0.9],
+  [-0.3, 1.1, 0.2, -0.7],
+  [0.9, -0.5, 1.3, 0.4]
+];
+var ENC = [
+  [0.7, 0.2, -0.4, 1.0],
+  [-0.5, 0.9, 0.6, -0.2],
+  [1.1, -0.3, 0.5, 0.8]
+];
+
+function softmaxRow(scores, mask) {
+  var m = -Infinity;
+  for (var j = 0; j < scores.length; j++) {
+    if (mask && !mask[j]) continue;
+    if (scores[j] > m) m = scores[j];
+  }
+  var out = [], s = 0;
+  for (var j2 = 0; j2 < scores.length; j2++) {
+    if (mask && !mask[j2]) { out.push(0); continue; }
+    var e = Math.exp(scores[j2] - m);
+    out.push(e); s += e;
+  }
+  for (var j3 = 0; j3 < out.length; j3++) out[j3] = s > 0 ? out[j3] / s : 0;
+  return out;
+}
+function dot(a, b) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
+function layerNorm(v) {
+  var mu = 0; for (var i = 0; i < v.length; i++) mu += v[i]; mu /= v.length;
+  var varr = 0; for (var j = 0; j < v.length; j++) varr += (v[j] - mu) * (v[j] - mu); varr /= v.length;
+  var sd = Math.sqrt(varr) || 1;
+  return v.map(function (x) { return (x - mu) / sd; });
+}
+function meanStd(v) {
+  var mu = 0; for (var i = 0; i < v.length; i++) mu += v[i]; mu /= v.length;
+  var varr = 0; for (var j = 0; j < v.length; j++) varr += (v[j] - mu) * (v[j] - mu); varr /= v.length;
+  return { mean: mu, std: Math.sqrt(varr) };
+}
+function fmt(x) { return (Math.round(x * 100) / 100).toFixed(2); }
+
+// Masked self-attention: Q=K=V=X, scaled dot-product, causal mask
+function maskedAttention(X) {
+  var n = X.length, scale = Math.sqrt(D);
+  var W = [], out = [];
+  for (var i = 0; i < n; i++) {
+    var scores = [], mask = [];
+    for (var j = 0; j < n; j++) { scores.push(dot(X[i], X[j]) / scale); mask.push(j <= i); }
+    var w = softmaxRow(scores, mask);
+    W.push(w);
+    var o = [0, 0, 0, 0];
+    for (var j2 = 0; j2 < n; j2++) for (var d = 0; d < D; d++) o[d] += w[j2] * X[j2][d];
+    out.push(o);
+  }
+  return { W: W, out: out };
+}
+// Cross-attention: Q from decoder, K=V from encoder
+function crossAttention(Q, KV) {
+  var n = Q.length, m = KV.length, scale = Math.sqrt(D);
+  var W = [], out = [];
+  for (var i = 0; i < n; i++) {
+    var scores = [];
+    for (var j = 0; j < m; j++) scores.push(dot(Q[i], KV[j]) / scale);
+    var w = softmaxRow(scores, null);
+    W.push(w);
+    var o = [0, 0, 0, 0];
+    for (var j2 = 0; j2 < m; j2++) for (var d = 0; d < D; d++) o[d] += w[j2] * KV[j2][d];
+    out.push(o);
+  }
+  return { W: W, out: out };
+}
+// FFN toy: expand 4 -> 8 (ReLU) -> 4 with fixed illustrative weights
+var W1 = [[0.3,-0.2,0.5,0.1,0.4,-0.3,0.2,0.6],[0.1,0.4,-0.3,0.2,-0.5,0.3,0.7,-0.1],[-0.4,0.2,0.6,-0.2,0.3,0.5,-0.4,0.2],[0.5,-0.1,0.2,0.4,-0.2,0.6,0.1,-0.3]];
+var W2 = [[0.2,0.5,-0.3,0.4],[ -0.3,0.1,0.6,-0.2],[0.4,-0.4,0.2,0.3],[0.1,0.3,-0.5,0.5],[-0.2,0.6,0.1,-0.4],[0.5,-0.2,0.3,0.1],[0.3,0.4,-0.1,-0.5],[-0.1,-0.3,0.5,0.2]];
+function ffn(x) {
+  var h = [];
+  for (var j = 0; j < 8; j++) {
+    var s = 0; for (var i = 0; i < 4; i++) s += x[i] * W1[i][j];
+    h.push(Math.max(0, s));
+  }
+  var y = [0, 0, 0, 0];
+  for (var k = 0; k < 4; k++) { var s2 = 0; for (var j2 = 0; j2 < 8; j2++) s2 += h[j2] * W2[j2][k]; y[k] = s2; }
+  return { h: h, y: y };
+}
+function addNormAll(A, B) {
+  return A.map(function (row, i) {
+    var s = row.map(function (v, d) { return v + B[i][d]; });
+    return layerNorm(s);
+  });
+}
+
+// Precompute stages
+var masked = maskedAttention(X0);
+var afterAN1 = addNormAll(X0, masked.out);
+var cross = crossAttention(afterAN1, ENC);
+var afterAN2 = addNormAll(afterAN1, cross.out);
+var ffnOut = afterAN2.map(function (row) { return ffn(row).y; });
+var ffnHidden = afterAN2.map(function (row) { return ffn(row).h; });
+var afterAN3 = addNormAll(afterAN2, ffnOut);
+
+var STEPS = [
+  { key: "input", label: "Input (shift right)" },
+  { key: "masked", label: "Masked attention" },
+  { key: "an1", label: "Add & Norm 1" },
+  { key: "cross", label: "Cross-attention" },
+  { key: "an2", label: "Add & Norm 2" },
+  { key: "ffn", label: "Feed-forward" },
+  { key: "an3", label: "Add & Norm 3" },
+  { key: "out", label: "Block output ×6 → softmax" }
+];
+var step = 0;
+
+function vecHtml(v) {
+  return '<div class="vec">' + v.map(function (x) { return '<span class="cell">' + fmt(x) + "</span>"; }).join("") + "</div>";
+}
+function weightsTable(W, rowLabels, colLabels, maskedFlag) {
+  var h = "<table><tr><th></th>" + colLabels.map(function (c) { return "<th>" + c + "</th>"; }).join("") + "<th>row sum</th></tr>";
+  for (var i = 0; i < W.length; i++) {
+    var s = 0; for (var j = 0; j < W[i].length; j++) s += W[i][j];
+    h += "<tr><th>" + rowLabels[i] + "</th>";
+    for (var j2 = 0; j2 < W[i].length; j2++) {
+      var cls = (maskedFlag && j2 > i) ? "masked" : "visible";
+      h += '<td class="' + cls + '">' + fmt(W[i][j2]) + "</td>";
+    }
+    h += "<td>" + fmt(s) + "</td></tr>";
+  }
+  return h + "</table>";
+}
+function statsHtml(rows) {
+  var h = "<table><tr><th>position</th><th>vector (toy d=4)</th><th>mean</th><th>std</th></tr>";
+  for (var i = 0; i < rows.length; i++) {
+    var st = meanStd(rows[i]);
+    h += "<tr><td>" + tgtTokens[i] + "</td><td>" + rows[i].map(fmt).join(", ") + "</td><td>" + fmt(st.mean) + "</td><td>" + fmt(st.std) + "</td></tr>";
+  }
+  return h + "</table>";
+}
+
+function render() {
+  // flow bar
+  var f = "";
+  for (var i = 0; i < STEPS.length; i++) {
+    var cls = i === step ? "on" : (i < step ? "done" : "");
+    f += '<span class="b ' + cls + '">' + STEPS[i].label + "</span>";
+    if (i < STEPS.length - 1) f += '<span class="arr">→</span>';
+  }
+  document.getElementById("flow").innerHTML = f;
+  var box = document.getElementById("stageBox");
+  var key = STEPS[step].key;
+  var html = "";
+  if (key === "input") {
+    html += '<div class="stage-title">Step 1 — Input block: shift right + embed + position</div>';
+    html += '<div class="shape">real shape: 4 × 512 &nbsp;·&nbsp; toy: 4 × 4</div>';
+    html += '<div class="note">Target "Hum dost hain" is shifted right with a <b>start token</b>: <b>&lt;start&gt;, Hum, dost, hain</b> (4 positions). Each token is embedded (512-dim in the video) and a positional encoding is added. Encoder output for "We are friends" (3 × 512) waits on the side for cross-attention.</div>';
+    html += statsHtml(X0);
+  } else if (key === "masked") {
+    html += '<div class="stage-title">Step 2 — Masked multi-head self-attention</div>';
+    html += '<div class="shape">real shape: 4 × 512 → 4 × 512</div>';
+    html += '<div class="note">Each position attends only to itself and earlier positions (causal mask). Pink cells are masked out (weight 0). Every row sums to 1.</div>';
+    html += weightsTable(masked.W, tgtTokens, tgtTokens, true);
+  } else if (key === "an1") {
+    html += '<div class="stage-title">Step 3 — Add &amp; Norm (after masked attention)</div>';
+    html += '<div class="shape">LayerNorm(x + Sublayer(x)) &nbsp;·&nbsp; shape stays 4 × 512</div>';
+    html += '<div class="note">Residual addition, then layer normalization. Each row now has mean ≈ 0 and std ≈ 1 (before learned γ, β).</div>';
+    html += statsHtml(afterAN1);
+  } else if (key === "cross") {
+    html += '<div class="stage-title">Step 4 — Cross-attention (encoder–decoder)</div>';
+    html += '<div class="shape">Q: 4 × 512 (decoder) &nbsp;·&nbsp; K, V: 3 × 512 (encoder) &nbsp;→&nbsp; 4 × 512</div>';
+    html += '<div class="note">Queries come from the decoder side; keys and values from the encoder output. No mask here — every decoder position can attend to all 3 source positions.</div>';
+    html += weightsTable(cross.W, tgtTokens, srcTokens, false);
+  } else if (key === "an2") {
+    html += '<div class="stage-title">Step 5 — Add &amp; Norm (after cross-attention)</div>';
+    html += '<div class="shape">shape stays 4 × 512</div>';
+    html += '<div class="note">Second residual + layer norm. Mean ≈ 0, std ≈ 1 per row again.</div>';
+    html += statsHtml(afterAN2);
+  } else if (key === "ffn") {
+    html += '<div class="stage-title">Step 6 — Feed-forward network</div>';
+    html += '<div class="shape">real: 4 × 512 → 4 × 2048 (ReLU) → 4 × 512 &nbsp;·&nbsp; toy: 4 × 4 → 4 × 8 → 4 × 4</div>';
+    html += '<div class="note">Applied per position. First layer expands with ReLU (negatives become 0), second layer contracts back to 512 so the residual addition works. Hidden activations for position 1:</div>';
+    html += vecHtml(ffnHidden[0]);
+    html += '<div class="note">FFN output, position 1:</div>' + vecHtml(ffnOut[0]);
+  } else if (key === "an3") {
+    html += '<div class="stage-title">Step 7 — Add &amp; Norm (after feed-forward)</div>';
+    html += '<div class="shape">shape stays 4 × 512 — one decoder block complete</div>';
+    html += '<div class="note">Third residual + layer norm. This block output feeds the next decoder block.</div>';
+    html += statsHtml(afterAN3);
+  } else {
+    html += '<div class="stage-title">Step 8 — Repeat ×6, then linear + softmax</div>';
+    html += '<div class="shape">6 blocks × (4 × 512) → linear 512×V → softmax over V words</div>';
+    html += '<div class="note">The same three sub-layers repeat through all <b>six blocks</b> (different parameters each). After block 6, a linear layer with weights <b>512 × V</b> (V illustrated as 10,000) plus softmax gives a probability distribution over target words at each position. The highest-probability word wins; an <b>end token</b> stops generation. How this runs at inference is Day 84.</div>';
+    html += '<div class="note good">✓ Shape never changed at any block boundary: 4 × 512 in, 4 × 512 out.</div>';
+  }
+  box.innerHTML = html;
+  document.getElementById("prevBtn").disabled = step === 0;
+  document.getElementById("nextBtn").disabled = step === STEPS.length - 1;
+}
+document.getElementById("nextBtn").addEventListener("click", function () { if (step < STEPS.length - 1) { step++; render(); } });
+document.getElementById("prevBtn").addEventListener("click", function () { if (step > 0) { step--; render(); } });
+document.getElementById("resetBtn").addEventListener("click", function () { step = 0; render(); });
+render();
+</script>
+</body>
+</html>

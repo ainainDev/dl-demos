@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 72 — Self-Attention Weighted-Average Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--text:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;padding:16px}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:20px;margin:4px 0 2px}
+  .sub{color:var(--acc);font-size:13px;margin-bottom:12px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:10px;padding:14px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button{background:#132a3a;color:var(--text);border:1px solid var(--acc);border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.primary{background:var(--acc);color:#082f49;font-weight:700}
+  .note{font-size:12px;color:#94a3b8}
+  .slider-row{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:14px}
+  .slider-row .wname{width:64px;text-align:right;font-weight:700}
+  .slider-row .vec{width:110px;color:#94a3b8;font-size:12px}
+  .slider-row input[type=range]{flex:1;accent-color:var(--acc)}
+  .slider-row .alpha{width:52px;text-align:right;color:var(--good);font-weight:700}
+  .bar-track{flex:0 0 180px;background:#1e293b;border-radius:4px;height:14px;overflow:hidden}
+  .bar-fill{height:100%;background:var(--acc)}
+  .big{font-size:16px}
+  .big b{color:var(--good)}
+  .uni b{color:var(--bad)}
+  .sumok{color:var(--good);font-weight:700}
+  canvas{background:#0b1220;border:1px solid #1e293b;border-radius:8px;max-width:100%}
+  .legend{font-size:12px;color:#94a3b8;margin-top:6px}
+  .legend span{margin-right:14px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;vertical-align:middle;margin-right:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Self-Attention Weighted-Average Explorer — Day 72</h1>
+  <div class="sub">Toy sentence: “river bank is muddy” · target word: <b>bank</b> · c<sub>i</sub> = Σ<sub>j</sub> α<sub>ij</sub>·v<sub>j</sub> with Σα = 1 and α ≥ 0</div>
+
+  <div class="card">
+    <div class="row">
+      <button id="btnUniform">Uniform weights (0.25 each)</button>
+      <button id="btnAttention" class="primary">Attention weights (video's toy example)</button>
+      <button id="btnReset">Reset sliders</button>
+    </div>
+    <p class="note">All word vectors below are illustrative toy 2D vectors, not trained embeddings. Drag the sliders to change the raw scores — the weights α auto-normalise so they always sum to 1, exactly the constraint self-attention enforces (in the real mechanism the weights come from similarity scores through a softmax — Part 3).</p>
+  </div>
+
+  <div class="card">
+    <b>Weights α for building the contextual vector of “bank”</b>
+    <div id="sliders"></div>
+    <div class="row"><span>Sum of weights:</span><span class="sumok" id="sumBox">1.00</span><span class="note">(must be exactly 1)</span></div>
+  </div>
+
+  <div class="card">
+    <div class="big">Contextual vector c<sub>bank</sub> = <b id="cBox">[0.74, 0.23]</b></div>
+    <div class="big uni">Uniform-average vector = <b>[0.60, 0.25]</b> <span class="note">(the “average meaning” — every word pulls equally)</span></div>
+    <p class="note" id="explain"></p>
+  </div>
+
+  <div class="card">
+    <b>Vector plot</b> <span class="note">(toy 2D space; x ≈ river-ness, y ≈ money-ness — illustrative axes)</span><br>
+    <canvas id="plot" width="640" height="360"></canvas>
+    <div class="legend">
+      <span><span class="dot" style="background:#38bdf8"></span>word vectors v<sub>j</sub></span>
+      <span><span class="dot" style="background:#4ade80"></span>contextual vector c<sub>bank</sub> (your weights)</span>
+      <span><span class="dot" style="background:#f43f5e"></span>uniform average</span>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------- pure logic (also exercised by node checks) ----------
+var WORDS = ["river", "bank", "is", "muddy"];
+var VECS = [[0.9, 0.1], [0.5, 0.5], [0.2, 0.2], [0.8, 0.2]]; // illustrative toy 2D vectors
+var ATTENTION_RAW = [45, 25, 5, 25]; // normalises to [0.45, 0.25, 0.05, 0.25]
+
+function normalizeWeights(raw) {
+  var s = 0, i;
+  for (i = 0; i < raw.length; i++) s += Math.max(0, raw[i]);
+  if (s <= 0) { // degenerate: fall back to uniform so Σα = 1 still holds
+    return raw.map(function () { return 1 / raw.length; });
+  }
+  return raw.map(function (r) { return Math.max(0, r) / s; });
+}
+function weightedAverage(weights, vecs) {
+  var x = 0, y = 0;
+  for (var i = 0; i < vecs.length; i++) { x += weights[i] * vecs[i][0]; y += weights[i] * vecs[i][1]; }
+  return [x, y];
+}
+function uniformAverage(vecs) {
+  var w = vecs.map(function () { return 1 / vecs.length; });
+  return weightedAverage(w, vecs);
+}
+function sumArr(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s; }
+function fmt(v) { return "[" + v[0].toFixed(2) + ", " + v[1].toFixed(2) + "]"; }
+
+// ---------- UI ----------
+var rawScores = ATTENTION_RAW.slice();
+var sliderEls = [], alphaEls = [], barEls = [];
+
+function buildSliders() {
+  var host = document.getElementById("sliders");
+  host.innerHTML = "";
+  sliderEls = []; alphaEls = []; barEls = [];
+  WORDS.forEach(function (w, i) {
+    var row = document.createElement("div");
+    row.className = "slider-row";
+    row.innerHTML =
+      '<span class="wname">' + w + '</span>' +
+      '<span class="vec">v = ' + fmt(VECS[i]) + '</span>' +
+      '<input type="range" min="0" max="100" step="1" value="' + rawScores[i] + '">' +
+      '<span class="bar-track"><span class="bar-fill" style="display:block"></span></span>' +
+      '<span class="alpha">α = 0.00</span>';
+    host.appendChild(row);
+    var input = row.querySelector("input");
+    sliderEls.push(input);
+    alphaEls.push(row.querySelector(".alpha"));
+    barEls.push(row.querySelector(".bar-fill"));
+    input.addEventListener("input", function () {
+      rawScores[i] = parseFloat(input.value);
+      render();
+    });
+  });
+}
+
+function render() {
+  var alpha = normalizeWeights(rawScores);
+  var c = weightedAverage(alpha, VECS);
+  var u = uniformAverage(VECS);
+  alpha.forEach(function (a, i) {
+    alphaEls[i].textContent = "α = " + a.toFixed(2);
+    barEls[i].style.width = (a * 100).toFixed(1) + "%";
+  });
+  document.getElementById("sumBox").textContent = sumArr(alpha).toFixed(2);
+  document.getElementById("cBox").textContent = fmt(c);
+  var isUniform = alpha.every(function (a) { return Math.abs(a - 0.25) < 1e-9; });
+  document.getElementById("explain").textContent = isUniform
+    ? "Uniform weights: “is” pulls as hard as “river” and “muddy”, so c collapses to the plain mean " + fmt(u) + " — the washed-out “average meaning”."
+    : "Your weights concentrate on the words that fix the sense of “bank”, so c = " + fmt(c) + " sits closer to the river sense than the uniform mean " + fmt(u) + ".";
+  drawPlot(c, u);
+}
+
+function drawPlot(c, u) {
+  var cv = document.getElementById("plot");
+  var ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height, pad = 44;
+  ctx.clearRect(0, 0, W, H);
+  function X(v) { return pad + v * (W - 2 * pad); }
+  function Y(v) { return H - pad - v * (H - 2 * pad); }
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  for (var g = 0; g <= 4; g++) {
+    var t = g / 4;
+    ctx.beginPath(); ctx.moveTo(X(t), Y(0)); ctx.lineTo(X(t), Y(1)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(X(0), Y(t)); ctx.lineTo(X(1), Y(t)); ctx.stroke();
+  }
+  ctx.strokeStyle = "#475569";
+  ctx.strokeRect(X(0), Y(1), X(1) - X(0), Y(0) - Y(1));
+  ctx.fillStyle = "#94a3b8"; ctx.font = "12px system-ui";
+  ctx.fillText("x → river-ness (toy)", X(0.62), Y(0) + 26);
+  ctx.save(); ctx.translate(14, Y(0.5)); ctx.rotate(-Math.PI / 2);
+  ctx.fillText("y → money-ness (toy)", -60, 0); ctx.restore();
+  function dot(v, color, r, label) {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(X(v[0]), Y(v[1]), r, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = "#e2e8f0"; ctx.font = "12px system-ui";
+    ctx.fillText(label, X(v[0]) + 9, Y(v[1]) - 7);
+  }
+  VECS.forEach(function (v, i) { dot(v, "#38bdf8", 5, WORDS[i]); });
+  dot(u, "#f43f5e", 6, "uniform " + fmt(u));
+  dot(c, "#4ade80", 7, "c_bank " + fmt(c));
+}
+
+document.getElementById("btnUniform").addEventListener("click", function () {
+  rawScores = [25, 25, 25, 25];
+  sliderEls.forEach(function (s, i) { s.value = rawScores[i]; });
+  render();
+});
+document.getElementById("btnAttention").addEventListener("click", function () {
+  rawScores = ATTENTION_RAW.slice();
+  sliderEls.forEach(function (s, i) { s.value = rawScores[i]; });
+  render();
+});
+document.getElementById("btnReset").addEventListener("click", function () {
+  rawScores = ATTENTION_RAW.slice();
+  sliderEls.forEach(function (s, i) { s.value = rawScores[i]; });
+  render();
+});
+
+buildSliders();
+render();
+</script>
+</body>
+</html>

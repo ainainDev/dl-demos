@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 75 — Geometric Attention Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--text:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;padding:16px}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:20px;margin:4px 0 2px}
+  .sub{color:var(--acc);font-size:13px;margin-bottom:12px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:10px;padding:14px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button{background:#132a3a;color:var(--text);border:1px solid var(--acc);border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.primary{background:var(--acc);color:#082f49;font-weight:700}
+  .note{font-size:12px;color:#94a3b8}
+  .big{font-size:16px}
+  .big b{color:var(--good)}
+  .sumok{color:var(--good);font-weight:700}
+  canvas{background:#0b1220;border:1px solid #1e293b;border-radius:8px;max-width:100%;touch-action:none;cursor:grab}
+  canvas:active{cursor:grabbing}
+  .legend{font-size:12px;color:#94a3b8;margin-top:6px}
+  .legend span{margin-right:14px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;vertical-align:middle;margin-right:4px}
+  table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}
+  th,td{border:1px solid #1e293b;padding:6px 8px;text-align:right}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--acc)}
+  .bar-track{background:#1e293b;border-radius:4px;height:14px;overflow:hidden;min-width:120px}
+  .bar-fill{height:100%;background:var(--acc)}
+  .bar-fill.good{background:var(--good)}
+  .bar-fill.grey{background:#64748b}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Geometric Attention Explorer — Day 75</h1>
+  <div class="sub">Sentence: “money bank” · target word: <b>bank</b> · dot product = alignment · softmax weights · y<sub>bank</sub> = w<sub>money</sub>·v<sub>money</sub> + w<sub>bank</sub>·v<sub>bank</sub></div>
+
+  <div class="card">
+    <div class="row">
+      <button id="btnVideo" class="primary">Video example (0.80 / 0.20)</button>
+      <button id="btnRiver">River-bank counterfactual (pull reversed)</button>
+      <button id="btnReset">Reset</button>
+    </div>
+    <p class="note">All vectors are illustrative toy 2D vectors, not trained embeddings. Drag the vector tips on the plot: <b>q<sub>bank</sub></b> (green), <b>k<sub>money</sub></b> (blue), <b>k<sub>bank</sub></b> (pink), and the value vectors <b>v<sub>money</sub></b> / <b>v<sub>bank</sub></b> (dashed outlines with solid rescaled arrows). The angles, dot products, scaled scores (÷ √d<sub>k</sub>, d<sub>k</sub> = 2), softmax weights and the weighted-sum point update live. Weights always sum to 1.</p>
+  </div>
+
+  <div class="card">
+    <b>Live geometry for “bank”</b>
+    <table>
+      <tr><th>Context word j</th><th>Angle(q,k)</th><th>Dot q·k</th><th>Scaled ÷√2</th><th>Weight w</th><th>Weight bar</th></tr>
+      <tr><td>money</td><td id="angMoney">0°</td><td id="dotMoney">2.00</td><td id="scMoney">1.41</td><td id="wMoney">0.80</td><td><div class="bar-track"><div class="bar-fill good" id="barMoney" style="width:80%"></div></div></td></tr>
+      <tr><td>bank (itself)</td><td id="angBank">90°</td><td id="dotBank">0.00</td><td id="scBank">0.00</td><td id="wBank">0.20</td><td><div class="bar-track"><div class="bar-fill grey" id="barBank" style="width:20%"></div></div></td></tr>
+    </table>
+    <div class="row" style="margin-top:8px"><span>Sum of weights:</span><span class="sumok" id="sumBox">1.00</span><span class="note">(must be exactly 1)</span></div>
+  </div>
+
+  <div class="card">
+    <div class="big">Contextual vector y<sub>bank</sub> = <b id="yBox">[0.80, 0.20]</b></div>
+    <div class="note" id="vecBox">q = [2.00, 0.00] · k_money = [1.00, 0.00] · k_bank = [0.00, 1.00] · v_money = [1.00, 0.00] · v_bank = [0.00, 1.00]</div>
+    <p class="note" id="explain"></p>
+  </div>
+
+  <div class="card">
+    <b>Vector plot</b> <span class="note">(drag the round handles; illustrative 2D plane)</span><br>
+    <canvas id="plot" width="720" height="440"></canvas>
+    <div class="legend">
+      <span><span class="dot" style="background:#4ade80"></span>q<sub>bank</sub> / y<sub>bank</sub></span>
+      <span><span class="dot" style="background:#38bdf8"></span>k<sub>money</sub> / v<sub>money</sub></span>
+      <span><span class="dot" style="background:#f43f5e"></span>k<sub>bank</sub></span>
+      <span><span class="dot" style="background:#fbbf24"></span>v<sub>bank</sub></span>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------- pure logic (also exercised by node checks) ----------
+var DK = 2;
+function dot(a, b) { return a[0] * b[0] + a[1] * b[1]; }
+function norm(a) { return Math.sqrt(a[0] * a[0] + a[1] * a[1]); }
+function angleDeg(a, b) {
+  var na = norm(a), nb = norm(b);
+  if (na < 1e-12 || nb < 1e-12) return null; // undefined for a zero vector
+  var c = dot(a, b) / (na * nb);
+  if (c > 1) c = 1; if (c < -1) c = -1;
+  return Math.acos(c) * 180 / Math.PI;
+}
+function softmax2(s1, s2) {
+  var m = Math.max(s1, s2);
+  var e1 = Math.exp(s1 - m), e2 = Math.exp(s2 - m);
+  var t = e1 + e2;
+  return [e1 / t, e2 / t];
+}
+function attention(q, k1, k2, v1, v2) {
+  var d1 = dot(q, k1), d2 = dot(q, k2);
+  var sc1 = d1 / Math.sqrt(DK), sc2 = d2 / Math.sqrt(DK);
+  var w = softmax2(sc1, sc2);
+  var y = [w[0] * v1[0] + w[1] * v2[0], w[0] * v1[1] + w[1] * v2[1]];
+  return { dots: [d1, d2], scaled: [sc1, sc2], weights: w, y: y,
+           angles: [angleDeg(q, k1), angleDeg(q, k2)] };
+}
+function fmt(v) { return "[" + v[0].toFixed(2) + ", " + v[1].toFixed(2) + "]"; }
+function fmt2(x) { return x.toFixed(2); }
+
+// ---------- state ----------
+var VIDEO = { q: [2.0, 0.0], kMoney: [1.0, 0.0], kBank: [0.0, 1.0], vMoney: [1.0, 0.0], vBank: [0.0, 1.0] };
+var RIVER = { q: [0.0, 2.0], kMoney: [1.0, 0.0], kBank: [0.0, 1.0], vMoney: [1.0, 0.0], vBank: [0.0, 1.0] };
+var state = JSON.parse(JSON.stringify(VIDEO));
+
+// ---------- plot mapping ----------
+var cv = document.getElementById("plot");
+var ctx = cv.getContext("2d");
+var XMIN = -0.6, XMAX = 2.6, YMIN = -0.6, YMAX = 1.9;
+function X(v) { return (v - XMIN) / (XMAX - XMIN) * cv.width; }
+function Y(v) { return cv.height - (v - YMIN) / (YMAX - YMIN) * cv.height; }
+function invX(px) { return XMIN + px / cv.width * (XMAX - XMIN); }
+function invY(py) { return YMIN + (cv.height - py) / cv.height * (YMAX - YMIN); }
+function clampState() {
+  ["q", "kMoney", "kBank", "vMoney", "vBank"].forEach(function (k) {
+    state[k][0] = Math.max(XMIN + 0.05, Math.min(XMAX - 0.05, state[k][0]));
+    state[k][1] = Math.max(YMIN + 0.05, Math.min(YMAX - 0.05, state[k][1]));
+  });
+}
+
+function drawArrow(to, color, width, dashed) {
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = width;
+  ctx.setLineDash(dashed ? [6, 5] : []);
+  ctx.beginPath(); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(to[0]), Y(to[1])); ctx.stroke();
+  ctx.setLineDash([]);
+  var ang = Math.atan2(Y(to[1]) - Y(0), X(to[0]) - X(0));
+  var s = 10;
+  ctx.beginPath();
+  ctx.moveTo(X(to[0]), Y(to[1]));
+  ctx.lineTo(X(to[0]) - s * Math.cos(ang - 0.45), Y(to[1]) - s * Math.sin(ang - 0.45));
+  ctx.lineTo(X(to[0]) - s * Math.cos(ang + 0.45), Y(to[1]) - s * Math.sin(ang + 0.45));
+  ctx.closePath(); ctx.fill();
+}
+function handle(v, color) {
+  ctx.fillStyle = color; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(X(v[0]), Y(v[1]), 8, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+}
+function label(text, v, dx, dy, color) {
+  ctx.fillStyle = color; ctx.font = "bold 12px system-ui";
+  ctx.fillText(text, X(v[0]) + dx, Y(v[1]) + dy);
+}
+
+function render() {
+  clampState();
+  var r = attention(state.q, state.kMoney, state.kBank, state.vMoney, state.vBank);
+  function angText(a) { return a === null ? "— (zero vector)" : a.toFixed(0) + "°"; }
+  document.getElementById("angMoney").textContent = angText(r.angles[0]);
+  document.getElementById("angBank").textContent = angText(r.angles[1]);
+  document.getElementById("dotMoney").textContent = fmt2(r.dots[0]);
+  document.getElementById("dotBank").textContent = fmt2(r.dots[1]);
+  document.getElementById("scMoney").textContent = fmt2(r.scaled[0]);
+  document.getElementById("scBank").textContent = fmt2(r.scaled[1]);
+  document.getElementById("wMoney").textContent = fmt2(r.weights[0]);
+  document.getElementById("wBank").textContent = fmt2(r.weights[1]);
+  document.getElementById("barMoney").style.width = (r.weights[0] * 100).toFixed(1) + "%";
+  document.getElementById("barBank").style.width = (r.weights[1] * 100).toFixed(1) + "%";
+  document.getElementById("sumBox").textContent = fmt2(r.weights[0] + r.weights[1]);
+  document.getElementById("yBox").textContent = fmt(r.y);
+  document.getElementById("vecBox").textContent =
+    "q = " + fmt(state.q) + " · k_money = " + fmt(state.kMoney) + " · k_bank = " + fmt(state.kBank) +
+    " · v_money = " + fmt(state.vMoney) + " · v_bank = " + fmt(state.vBank);
+  var dom = r.weights[0] >= r.weights[1] ? "money" : "bank (itself)";
+  document.getElementById("explain").textContent =
+    "The query aligns more with “" + dom + "”, so that value gets the larger weight and y_bank = " + fmt(r.y) +
+    " is pulled towards it. Drag q towards the other key to reverse the pull — the geometric version of switching from “money bank” to “river bank”. Larger angle means smaller dot product, smaller scaled score, smaller weight.";
+  draw(r);
+}
+
+function draw(r) {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  for (var gx = 0; gx <= 2; gx += 0.5) {
+    ctx.beginPath(); ctx.moveTo(X(gx), Y(YMIN)); ctx.lineTo(X(gx), Y(YMAX)); ctx.stroke();
+  }
+  for (var gy = 0; gy <= 1.5; gy += 0.5) {
+    ctx.beginPath(); ctx.moveTo(X(XMIN), Y(gy)); ctx.lineTo(X(XMAX), Y(gy)); ctx.stroke();
+  }
+  ctx.strokeStyle = "#475569";
+  ctx.beginPath(); ctx.moveTo(X(XMIN), Y(0)); ctx.lineTo(X(XMAX), Y(0)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(X(0), Y(YMIN)); ctx.lineTo(X(0), Y(YMAX)); ctx.stroke();
+  // full values (dashed) + rescaled values (solid) + parallelogram
+  var w = r.weights;
+  var rv1 = [w[0] * state.vMoney[0], w[0] * state.vMoney[1]];
+  var rv2 = [w[1] * state.vBank[0], w[1] * state.vBank[1]];
+  drawArrow(state.vMoney, "#38bdf8", 1.6, true);
+  drawArrow(state.vBank, "#fbbf24", 1.6, true);
+  ctx.strokeStyle = "#64748b"; ctx.lineWidth = 1.2; ctx.setLineDash([5, 5]);
+  ctx.beginPath(); ctx.moveTo(X(rv1[0]), Y(rv1[1])); ctx.lineTo(X(r.y[0]), Y(r.y[1])); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(X(rv2[0]), Y(rv2[1])); ctx.lineTo(X(r.y[0]), Y(r.y[1])); ctx.stroke();
+  ctx.setLineDash([]);
+  drawArrow(rv1, "#38bdf8", 2.6, false);
+  drawArrow(rv2, "#fbbf24", 2.6, false);
+  drawArrow(r.y, "#4ade80", 3.2, false);
+  drawArrow(state.kMoney, "#38bdf8", 2.2, false);
+  drawArrow(state.kBank, "#f43f5e", 2.2, false);
+  drawArrow(state.q, "#4ade80", 2.6, false);
+  // y point
+  ctx.fillStyle = "#4ade80"; ctx.beginPath(); ctx.arc(X(r.y[0]), Y(r.y[1]), 6, 0, 2 * Math.PI); ctx.fill();
+  handle(state.q, "#4ade80");
+  handle(state.kMoney, "#38bdf8");
+  handle(state.kBank, "#f43f5e");
+  handle(state.vMoney, "#38bdf8");
+  handle(state.vBank, "#fbbf24");
+  label("q_bank", state.q, 10, -8, "#4ade80");
+  label("k_money", state.kMoney, 10, 16, "#38bdf8");
+  label("k_bank", state.kBank, 10, -8, "#f43f5e");
+  label("v_money", state.vMoney, 10, 28, "#38bdf8");
+  label("v_bank", state.vBank, 10, 4, "#fbbf24");
+  label("y_bank " + fmt(r.y), r.y, 10, -10, "#4ade80");
+}
+
+// ---------- dragging ----------
+var dragKey = null;
+function pointerPos(e) {
+  var rect = cv.getBoundingClientRect();
+  var px = (e.clientX - rect.left) * cv.width / rect.width;
+  var py = (e.clientY - rect.top) * cv.height / rect.height;
+  return [px, py];
+}
+function nearestKey(px, py) {
+  var keys = ["q", "kMoney", "kBank", "vMoney", "vBank"];
+  var best = null, bestD = 22;
+  keys.forEach(function (k) {
+    var dx = X(state[k][0]) - px, dy = Y(state[k][1]) - py;
+    var d = Math.sqrt(dx * dx + dy * dy);
+    if (d < bestD) { bestD = d; best = k; }
+  });
+  return best;
+}
+cv.addEventListener("pointerdown", function (e) {
+  var p = pointerPos(e);
+  dragKey = nearestKey(p[0], p[1]);
+  if (dragKey) { cv.setPointerCapture(e.pointerId); }
+});
+cv.addEventListener("pointermove", function (e) {
+  if (!dragKey) return;
+  var p = pointerPos(e);
+  state[dragKey] = [invX(p[0]), invY(p[1])];
+  render();
+});
+cv.addEventListener("pointerup", function () { dragKey = null; });
+cv.addEventListener("pointercancel", function () { dragKey = null; });
+
+document.getElementById("btnVideo").addEventListener("click", function () {
+  state = JSON.parse(JSON.stringify(VIDEO)); render();
+});
+document.getElementById("btnRiver").addEventListener("click", function () {
+  state = JSON.parse(JSON.stringify(RIVER)); render();
+});
+document.getElementById("btnReset").addEventListener("click", function () {
+  state = JSON.parse(JSON.stringify(VIDEO)); render();
+});
+
+render();
+</script>
+</body>
+</html>

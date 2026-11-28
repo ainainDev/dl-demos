@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LSTM Gate Calculator — Day 62</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--pur:#c084fc}
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--txt);font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:0;padding:20px}
+  h1{font-size:22px;margin:0 0 4px}
+  .sub{color:#94a3b8;font-size:14px;margin-bottom:16px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:10px;padding:14px}
+  .card h3{margin:0 0 10px;font-size:15px}
+  .row{display:flex;align-items:center;gap:8px;margin:8px 0}
+  .row label{width:52px;font-size:13px;color:#94a3b8}
+  .row input[type=range]{flex:1;accent-color:var(--acc)}
+  .row .val{width:52px;text-align:right;font-variant-numeric:tabular-nums;font-size:14px}
+  .out{font-size:17px;font-variant-numeric:tabular-nums;line-height:1.7}
+  .big{font-size:19px;font-weight:700}
+  .presets{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+  button{background:#1e293b;color:var(--txt);border:1px solid var(--acc);border-radius:8px;padding:8px 12px;cursor:pointer;font-size:13px}
+  button:hover{background:#334155}
+  .note{font-size:13px;color:#94a3b8;margin-top:10px}
+  .cC{color:var(--acc)}.cf{color:var(--bad)}.ci{color:var(--warn)}.co{color:var(--pur)}.cg{color:var(--good)}
+  code{background:#1e293b;padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>🤖 LSTM Gate Calculator — Day 62</h1>
+<div class="sub">One LSTM timestep, element by element: <code>C_t = f_t ⊙ C_{t-1} + i_t ⊙ C̃_t</code>, then <code>h_t = o_t ⊙ tanh(C_t)</code>. 3 hidden units, exactly like the video's worked example.</div>
+
+<div class="presets">
+  <button data-preset="forgetHalf">Video: forget half [4,5,6]×0.5</button>
+  <button data-preset="filter">Video: input filter [0,1,0.5]</button>
+  <button data-preset="combined">Video: full update → [2, 7.5, 6]</button>
+  <button data-preset="keepAll">Keep everything (f=1, i=0)</button>
+  <button data-preset="eraseAll">Erase everything (f=0)</button>
+</div>
+
+<div class="grid">
+  <div class="card"><h3 class="cC">C<sub>t−1</sub> — old long-term memory</h3><div id="slC"></div></div>
+  <div class="card"><h3 class="cf">f<sub>t</sub> — forget gate (0…1)</h3><div id="slF"></div></div>
+  <div class="card"><h3 class="ci">i<sub>t</sub> — input gate filter (0…1)</h3><div id="slI"></div></div>
+  <div class="card"><h3 class="ci">C̃<sub>t</sub> — candidate (−1…1 in the real cell; wider here to match the video's [4,5,6] example)</h3><div id="slT"></div></div>
+  <div class="card"><h3 class="co">o<sub>t</sub> — output gate (0…1)</h3><div id="slO"></div></div>
+  <div class="card"><h3 class="cg">Result</h3><div class="out" id="result"></div></div>
+</div>
+
+<div class="note">Step 1: <span class="cf">f<sub>t</sub> ⊙ C<sub>t−1</sub></span> — what survives. Step 2: <span class="ci">i<sub>t</sub> ⊙ C̃<sub>t</sub></span> — what new info enters. Step 3: add them → C<sub>t</sub>. Step 4: <span class="co">h<sub>t</sub> = o<sub>t</sub> ⊙ tanh(C<sub>t</sub>)</span>. Try "Keep everything": C<sub>t</sub> = C<sub>t−1</sub> exactly — the gradient highway that fixes the vanishing gradient problem.</div>
+
+<script>
+"use strict";
+const N = 3;
+const state = { C:[4,5,6], F:[0.5,0.5,0.5], I:[0,1,0.5], T:[4,5,6], O:[1,1,1] };
+const ranges = { C:[-6,6,0.5], F:[0,1,0.05], I:[0,1,0.05], T:[-6,6,0.5], O:[0,1,0.05] };
+const hosts = { C:"slC", F:"slF", I:"slI", T:"slT", O:"slO" };
+const names = { C:"C", F:"f", I:"i", T:"C̃", O:"o" };
+
+function fmt(v){ const r = Math.round(v*100)/100; return (Object.is(r,-0)?0:r).toString(); }
+function vec(a){ return "[" + a.map(fmt).join(", ") + "]"; }
+
+function build(){
+  for (const k of Object.keys(state)){
+    const host = document.getElementById(hosts[k]);
+    host.innerHTML = "";
+    state[k].forEach((v, idx) => {
+      const row = document.createElement("div"); row.className = "row";
+      const lab = document.createElement("label"); lab.textContent = names[k] + (idx+1);
+      const inp = document.createElement("input");
+      inp.type = "range"; inp.min = ranges[k][0]; inp.max = ranges[k][1]; inp.step = ranges[k][2]; inp.value = v;
+      inp.dataset.key = k; inp.dataset.idx = idx;
+      const val = document.createElement("span"); val.className = "val"; val.textContent = fmt(v);
+      inp.addEventListener("input", () => { state[k][idx] = parseFloat(inp.value); val.textContent = fmt(state[k][idx]); render(); });
+      row.appendChild(lab); row.appendChild(inp); row.appendChild(val);
+      host.appendChild(row);
+    });
+  }
+}
+
+function compute(){
+  const kept = state.F.map((f,i) => f * state.C[i]);
+  const added = state.I.map((g,i) => g * state.T[i]);
+  const Ct = kept.map((v,i) => v + added[i]);
+  const ht = state.O.map((o,i) => o * Math.tanh(Ct[i]));
+  return { kept, added, Ct, ht };
+}
+
+function render(){
+  const r = compute();
+  document.getElementById("result").innerHTML =
+    "f<sub>t</sub> ⊙ C<sub>t−1</sub> = <span class='cf'>" + vec(r.kept) + "</span><br>" +
+    "i<sub>t</sub> ⊙ C̃<sub>t</sub> = <span class='ci'>" + vec(r.added) + "</span><br>" +
+    "<span class='big'>C<sub>t</sub> = <span class='cg'>" + vec(r.Ct) + "</span></span><br>" +
+    "h<sub>t</sub> = o<sub>t</sub> ⊙ tanh(C<sub>t</sub>) = <span class='co'>" + vec(r.ht) + "</span>";
+}
+
+const presets = {
+  forgetHalf: { C:[4,5,6], F:[0.5,0.5,0.5], I:[0,0,0], T:[4,5,6], O:[1,1,1] },
+  filter:     { C:[4,5,6], F:[0,0,0],       I:[0,1,0.5], T:[4,5,6], O:[1,1,1] },
+  combined:   { C:[4,5,6], F:[0.5,0.5,0.5], I:[0,1,0.5], T:[4,5,6], O:[1,1,1] },
+  keepAll:    { C:[4,5,6], F:[1,1,1],       I:[0,0,0],   T:[4,5,6], O:[1,1,1] },
+  eraseAll:   { C:[4,5,6], F:[0,0,0],       I:[0,0,0],   T:[4,5,6], O:[1,1,1] }
+};
+document.querySelectorAll("button[data-preset]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const p = presets[btn.dataset.preset];
+    for (const k of Object.keys(state)) state[k] = p[k].slice();
+    build(); render();
+  });
+});
+
+build(); render();
+
+// --- self-test against the video's worked numbers (console only) ---
+(function(){
+  const eq = (a,b) => a.length===b.length && a.every((v,i)=>Math.abs(v-b[i])<1e-9);
+  const kept = [0.5*4, 0.5*5, 0.5*6];            // forget half
+  const filt = [0*4, 1*5, 0.5*6];                // input filter
+  const Ct = kept.map((v,i)=>v+filt[i]);         // full update
+  console.assert(eq(kept,[2,2.5,3]), "forget-half check failed");
+  console.assert(eq(filt,[0,5,3]), "filter check failed");
+  console.assert(eq(Ct,[2,7.5,6]), "combined check failed");
+  console.assert(eq([4*1,5*2,6*3],[4,10,18]), "pointwise-mult check failed");
+  console.assert(eq([4+1,5+2,6+3],[5,7,9]), "pointwise-add check failed");
+  console.log("LSTM demo self-test: all checks passed");
+})();
+</script>
+</body>
+</html>

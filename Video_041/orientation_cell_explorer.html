@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Orientation-Selective Cell Explorer — The Cat Experiment</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', system-ui, sans-serif; padding: 24px; }
+  h1 { font-size: 1.5rem; margin-bottom: 6px; }
+  h1 span { color: #38bdf8; }
+  .sub { color: #94a3b8; margin-bottom: 20px; font-size: 0.95rem; line-height: 1.55; max-width: 980px; }
+  .sub b { color: #e2e8f0; }
+  .grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 20px; max-width: 1150px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: #0b1220; border: 1px solid #1e293b; border-radius: 12px; padding: 20px; }
+  .card h2 { font-size: 1.05rem; color: #38bdf8; margin-bottom: 14px; }
+  label { display: block; font-size: 0.88rem; color: #94a3b8; margin-bottom: 4px; }
+  .val { color: #e2e8f0; font-weight: 700; }
+  input[type=range] { width: 100%; margin: 6px 0 14px; accent-color: #38bdf8; }
+  .screen { position: relative; width: 240px; height: 240px; margin: 10px auto; background: #16213b; border: 2px solid #334155; border-radius: 12px; overflow: hidden; }
+  .edge { position: absolute; left: 50%; top: 50%; width: 190px; height: 8px; margin-left: -95px; margin-top: -4px; background: #e2e8f0; border-radius: 4px; box-shadow: 0 0 14px rgba(226,232,240,0.55); }
+  .screenlabel { text-align: center; color: #94a3b8; font-size: 0.85rem; line-height: 1.5; }
+  .screenlabel b { color: #e2e8f0; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+  .presets button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 0.85rem; }
+  .presets button:hover { border-color: #38bdf8; color: #38bdf8; }
+  .cell { margin-bottom: 16px; }
+  .cellhead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
+  .cellname { font-weight: 700; font-size: 0.98rem; }
+  .cellpct { font-weight: 800; font-size: 1.15rem; }
+  .barwrap { height: 18px; background: #1e293b; border-radius: 9px; overflow: hidden; }
+  .bar { height: 100%; border-radius: 9px; transition: width 0.12s; }
+  .cellnote { font-size: 0.82rem; color: #94a3b8; margin-top: 4px; }
+  canvas { width: 100%; height: 230px; display: block; margin-top: 6px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.83rem; color: #94a3b8; margin-top: 8px; }
+  .legend i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .verdict { background: #16213b; border: 1px solid #334155; border-radius: 10px; padding: 12px 14px; font-size: 0.92rem; line-height: 1.55; margin-top: 14px; }
+  .verdict b { color: #4ade80; }
+  .footer { color: #64748b; font-size: 0.82rem; margin-top: 20px; max-width: 1150px; line-height: 1.55; }
+</style>
+</head>
+<body>
+<h1>The <span>cat experiment</span> — orientation-selective cells in V1</h1>
+<p class="sub">Hubel and Wiesel recorded from cells in a cat's visual cortex while showing it edges on a screen. Each cell fired only for edges of <b>one particular orientation</b> — one cell responded maximally to a vertical edge and not at all to a horizontal one, while its neighbour preferred horizontal edges. Drag the slider to rotate the edge on the "screen" and watch three simple cells respond. <b>Angle convention in this demo: 0° = horizontal edge, 90° = vertical edge, 180° = horizontal again.</b></p>
+
+<div class="grid">
+  <div class="card">
+    <h2>1 · The screen in front of the cat</h2>
+    <label>Edge orientation: <span class="val" id="angleVal">90°</span> <span id="angleName">(vertical)</span></label>
+    <input type="range" id="angle" min="0" max="180" step="1" value="90">
+    <div class="screen"><div class="edge" id="edge"></div></div>
+    <p class="screenlabel">The edge rotates from <b>0° (horizontal)</b> through <b>90° (vertical)</b> to <b>180° (horizontal again)</b> — just like the scientists slowly rotating the edge on the screen.</p>
+    <div class="presets">
+      <button onclick="setAngle(0)">0° horizontal</button>
+      <button onclick="setAngle(45)">45° slanted</button>
+      <button onclick="setAngle(90)">90° vertical</button>
+      <button onclick="setAngle(135)">135° slanted</button>
+      <button onclick="setAngle(180)">180° horizontal</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2 · What the electrode hears — three simple cells</h2>
+    <div id="cells"></div>
+    <canvas id="chart" width="640" height="230"></canvas>
+    <div class="legend" id="legend"></div>
+    <div class="verdict" id="verdict"></div>
+  </div>
+</div>
+
+<p class="footer">The response curves here are <b>illustrative</b>: each cell's firing rate is modelled as cos²(edge angle − preferred angle), which captures the behaviour reported in the video — maximum response at the cell's preferred orientation, fading as the edge rotates away, and silence at the orientation at right angles to it. Real neurons have messier tuning curves, but the key finding stands: every simple cell is a feature detector for exactly one kind of edge, and complex cells combine their outputs into higher-level features — the same hierarchical idea a CNN copies.</p>
+
+<script>
+// Angle convention: 0 deg = horizontal edge, 90 deg = vertical edge, 180 deg = horizontal again.
+// Illustrative tuning model: response = cos^2(theta - theta_pref), in [0, 1].
+var CELLS = [
+  { name: "Vertical-edge cell",   pref: 90, color: "#4ade80", note: "prefers 90° (vertical) — the cell from the video: maximum at vertical, silent at horizontal" },
+  { name: "Horizontal-edge cell", pref: 0,  color: "#fbbf24", note: "prefers 0° / 180° (horizontal) — the neighbouring cell that answered only to horizontal edges" },
+  { name: "Slanted-edge cell",    pref: 45, color: "#f43f5e", note: "prefers 45° (slanted) — another cell that answered best to a slanted edge" }
+];
+
+function response(thetaDeg, prefDeg) {
+  var d = (thetaDeg - prefDeg) * Math.PI / 180;
+  var c = Math.cos(d);
+  return c * c;
+}
+
+function angleName(a) {
+  if (a === 0 || a === 180) return "(horizontal)";
+  if (a === 90) return "(vertical)";
+  if (a === 45 || a === 135) return "(slanted)";
+  return a < 90 ? "(tilting towards vertical)" : "(tilting back towards horizontal)";
+}
+
+var cellsEl = document.getElementById("cells");
+CELLS.forEach(function (cell, i) {
+  var div = document.createElement("div");
+  div.className = "cell";
+  div.innerHTML =
+    '<div class="cellhead"><span class="cellname" style="color:' + cell.color + '">' + cell.name +
+    '</span><span class="cellpct" id="pct' + i + '" style="color:' + cell.color + '">0%</span></div>' +
+    '<div class="barwrap"><div class="bar" id="bar' + i + '" style="background:' + cell.color + ';width:0%"></div></div>' +
+    '<div class="cellnote">' + cell.note + '</div>';
+  cellsEl.appendChild(div);
+});
+
+var legendEl = document.getElementById("legend");
+CELLS.forEach(function (cell) {
+  var s = document.createElement("span");
+  s.innerHTML = '<i style="background:' + cell.color + '"></i>' + cell.name;
+  legendEl.appendChild(s);
+});
+
+function drawChart(theta) {
+  var cv = document.getElementById("chart");
+  var ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height;
+  var padL = 44, padR = 14, padT = 12, padB = 30;
+  var plotW = W - padL - padR, plotH = H - padT - padB;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, W, H);
+  // gridlines at 0%, 50%, 100%
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px 'Segoe UI', sans-serif"; ctx.textAlign = "right";
+  [0, 0.5, 1].forEach(function (v) {
+    var y = padT + plotH * (1 - v);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+    ctx.fillText(Math.round(v * 100) + "%", padL - 6, y + 4);
+  });
+  // x labels
+  ctx.textAlign = "center";
+  [0, 45, 90, 135, 180].forEach(function (a) {
+    var x = padL + plotW * a / 180;
+    ctx.fillText(a + "°", x, H - 10);
+  });
+  // tuning curves
+  CELLS.forEach(function (cell) {
+    ctx.strokeStyle = cell.color; ctx.lineWidth = 2.5; ctx.beginPath();
+    for (var a = 0; a <= 180; a += 2) {
+      var x = padL + plotW * a / 180;
+      var y = padT + plotH * (1 - response(a, cell.pref));
+      if (a === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  });
+  // current-angle marker
+  var mx = padL + plotW * theta / 180;
+  ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(mx, padT); ctx.lineTo(mx, padT + plotH); ctx.stroke();
+  ctx.setLineDash([]);
+  CELLS.forEach(function (cell) {
+    var y = padT + plotH * (1 - response(theta, cell.pref));
+    ctx.fillStyle = cell.color;
+    ctx.beginPath(); ctx.arc(mx, y, 4.5, 0, 2 * Math.PI); ctx.fill();
+  });
+}
+
+function update() {
+  var a = parseInt(document.getElementById("angle").value, 10);
+  document.getElementById("angleVal").textContent = a + "°";
+  document.getElementById("angleName").textContent = angleName(a);
+  // CSS rotate: 0deg = horizontal bar; rotating by -a keeps 90deg vertical. Sign only flips slant direction.
+  document.getElementById("edge").style.transform = "rotate(" + (-a) + "deg)";
+
+  var best = null, bestVal = -1;
+  CELLS.forEach(function (cell, i) {
+    var r = response(a, cell.pref);
+    var pct = Math.round(r * 100);
+    document.getElementById("bar" + i).style.width = pct + "%";
+    document.getElementById("pct" + i).textContent = pct + "%";
+    if (r > bestVal) { bestVal = r; best = cell; }
+  });
+
+  drawChart(a);
+
+  var v = document.getElementById("verdict");
+  if (bestVal >= 0.99) {
+    v.innerHTML = "At <b>" + a + "°</b> the <b>" + best.name.toLowerCase() + "</b> fires at maximum — this edge is exactly its preferred orientation. The other cells stay quiet: each simple cell detects one type of edge and ignores the rest.";
+  } else if (bestVal >= 0.5) {
+    v.innerHTML = "At <b>" + a + "°</b> the <b>" + best.name.toLowerCase() + "</b> responds most strongly (" + Math.round(bestVal * 100) + "%), because this edge is closest to its preferred orientation. Rotate the edge and a different cell takes over.";
+  } else {
+    v.innerHTML = "At <b>" + a + "°</b> no cell is at its peak — the edge sits between preferred orientations, so every cell responds only weakly. In the real visual cortex, for every kind of edge there is some simple cell tuned to it.";
+  }
+}
+
+function setAngle(a) {
+  document.getElementById("angle").value = a;
+  update();
+}
+
+document.getElementById("angle").addEventListener("input", update);
+update();
+</script>
+</body>
+</html>

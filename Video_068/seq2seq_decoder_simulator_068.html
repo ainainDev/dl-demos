@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 68 — Encoder–Decoder (Seq2Seq) Simulator</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--text:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;padding:16px}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:20px;margin:4px 0 2px}
+  .sub{color:var(--acc);font-size:13px;margin-bottom:12px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:10px;padding:14px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button{background:#132a3a;color:var(--text);border:1px solid var(--acc);border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button:disabled{opacity:.4;cursor:default}
+  button.primary{background:var(--acc);color:#082f49;font-weight:700}
+  label{font-size:13px}
+  .tokens{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+  .tok{border:1px solid var(--acc);border-radius:8px;padding:6px 10px;font-size:14px;background:#0f2233}
+  .tok.done{border-color:var(--good);color:var(--good)}
+  .tok.cur{border-color:var(--warn);color:var(--warn);font-weight:700}
+  .tok.out{border-color:var(--good);background:#0c2b1a}
+  .tok.wrong{border-color:var(--bad);background:#2b0c14}
+  .ctx{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:6px 10px;font-size:14px}
+  .bars{margin-top:8px}
+  .bar-row{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:13px}
+  .bar-name{width:52px;text-align:right}
+  .bar-track{flex:1;background:#1e293b;border-radius:4px;height:16px;overflow:hidden}
+  .bar-fill{height:100%;background:var(--acc)}
+  .bar-fill.true{background:var(--good)}
+  .bar-fill.argmax-wrong{background:var(--bad)}
+  .bar-val{width:44px}
+  .log{font-size:13px;line-height:1.55;white-space:pre-wrap}
+  .lossbox{font-size:15px}
+  .lossbox b{color:var(--warn)}
+  .note{font-size:12px;color:#94a3b8}
+  .mode-on{color:var(--good);font-weight:700}
+  .mode-off{color:var(--bad);font-weight:700}
+  select{background:#132a3a;color:var(--text);border:1px solid var(--acc);border-radius:8px;padding:7px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Encoder–Decoder (Seq2Seq) Simulator — Day 68</h1>
+  <div class="sub">Toy example from the video: “think about it” → “soch lo” · target vocabulary = 7 (START, soch, lo, andar, aa, jao, END)</div>
+
+  <div class="card">
+    <div class="row">
+      <label>Mode:
+        <select id="mode">
+          <option value="train">Training (teacher forcing ON)</option>
+          <option value="predict">Prediction (no teacher forcing)</option>
+        </select>
+      </label>
+      <button id="btnStep" class="primary">Step ▸</button>
+      <button id="btnReset">Reset</button>
+      <span id="phase" class="note">Phase: encoder</span>
+    </div>
+    <p class="note">Softmax distributions below are illustrative (untrained model, random weights) but match the video's worked numbers:
+      true-word probabilities 0.10, 0.10, 0.40 → losses 1.00, 1.00, 0.39 → total 2.39 (video rounds −log<sub>10</sub>(0.4)=0.398 to 0.39).</p>
+  </div>
+
+  <div class="card">
+    <b>Encoder</b> <span class="note">(LSTM unfolded over time — reads one token per timestep)</span>
+    <div class="tokens" id="encTokens"></div>
+    <div class="row"><span>Context vector:</span><span class="ctx" id="ctxBox">c = (h<sub>T</sub>, c<sub>T</sub>) — not ready yet</span></div>
+  </div>
+
+  <div class="card">
+    <b>Decoder</b> <span class="note">(separate LSTM; initial state = context vector; Dense → softmax over 7 words)</span>
+    <div class="tokens" id="decOut"></div>
+    <div class="bars" id="bars"></div>
+    <div class="lossbox" id="lossBox">Total loss so far: <b>0.00</b></div>
+  </div>
+
+  <div class="card"><b>Log</b><div class="log" id="log"></div></div>
+</div>
+
+<script>
+"use strict";
+// ---------- pure logic (also exercised by node checks) ----------
+var VOCAB = ["START","soch","lo","andar","aa","jao","END"];
+function argmax(p){ var m=0; for(var i=1;i<p.length;i++){ if(p[i]>p[m]) m=i; } return m; }
+function ceLoss(pTrue){ return -Math.log10(pTrue); } // video's worked numbers use log base 10
+function sumArr(a){ var s=0; for(var i=0;i<a.length;i++) s+=a[i]; return s; }
+
+// Training path (teacher forcing): input is always the TRUE previous word.
+var TRAIN_STEPS = [
+  { input:"START", trueWord:"soch", probs:[0.05,0.10,0.08,0.35,0.12,0.20,0.10] },
+  { input:"soch",  trueWord:"lo",   probs:[0.04,0.15,0.10,0.18,0.11,0.32,0.10] },
+  { input:"lo",    trueWord:"END",  probs:[0.03,0.10,0.12,0.09,0.08,0.18,0.40] }
+];
+// Prediction path: the model's own argmax is fed forward (illustrative untrained model).
+var PRED_PATH = {
+  "START": [0.05,0.10,0.08,0.35,0.12,0.20,0.10],  // argmax andar
+  "andar": [0.04,0.14,0.09,0.16,0.10,0.34,0.13],  // argmax jao
+  "jao":   [0.03,0.12,0.33,0.10,0.09,0.15,0.18],  // argmax lo
+  "lo":    [0.03,0.10,0.12,0.09,0.08,0.18,0.40]   // argmax END
+};
+var ENC_WORDS = ["think","about","it"];
+var TRUE_OUT = ["soch","lo","END"];
+
+// ---------- UI state ----------
+var state;
+function freshState(){
+  return { phase:"enc", encIdx:0, decIdx:0, totalLoss:0, predInput:"START", done:false, steps:0 };
+}
+function el(id){ return document.getElementById(id); }
+function logLine(s){ el("log").textContent += s + "\n"; }
+
+function renderEnc(){
+  var html = "";
+  for(var i=0;i<ENC_WORDS.length;i++){
+    var cls = i < state.encIdx ? "tok done" : (i === state.encIdx && state.phase==="enc" ? "tok cur" : "tok");
+    html += '<span class="'+cls+'">'+ENC_WORDS[i]+' <small>(t='+(i+1)+')</small></span>';
+  }
+  el("encTokens").innerHTML = html;
+}
+function renderBars(probs, trueIdx){
+  var am = argmax(probs), html = "";
+  for(var i=0;i<VOCAB.length;i++){
+    var cls = "bar-fill";
+    if(i === trueIdx) cls += " true";
+    else if(i === am) cls += " argmax-wrong";
+    html += '<div class="bar-row"><span class="bar-name">'+VOCAB[i]+'</span>' +
+      '<div class="bar-track"><div class="'+cls+'" style="width:'+(probs[i]*100).toFixed(1)+'%"></div></div>' +
+      '<span class="bar-val">'+probs[i].toFixed(2)+'</span></div>';
+  }
+  el("bars").innerHTML = html;
+}
+function addOutTok(word, ok){
+  var s = document.createElement("span");
+  s.className = "tok " + (ok ? "out" : "wrong");
+  s.textContent = word;
+  el("decOut").appendChild(s);
+}
+function updateLoss(){
+  el("lossBox").innerHTML = "Total loss so far: <b>" + state.totalLoss.toFixed(2) + "</b>" +
+    (state.decIdx>0 ? " &nbsp;(average " + (state.totalLoss/state.decIdx).toFixed(2) + " over " + state.decIdx + " step(s))" : "");
+}
+
+function step(){
+  if(state.done) return;
+  var mode = el("mode").value;
+  if(state.phase === "enc"){
+    var w = ENC_WORDS[state.encIdx];
+    logLine("Encoder t=" + (state.encIdx+1) + ": read “" + w + "” (one-hot), update (h, c).");
+    state.encIdx++;
+    if(state.encIdx >= ENC_WORDS.length){
+      state.phase = "dec";
+      el("ctxBox").innerHTML = "c = (h<sub>T</sub>, c<sub>T</sub>) — ready ✓ (decoder's initial state)";
+      el("phase").textContent = "Phase: decoder";
+      logLine("Encoder done. Final (hT, cT) = context vector → handed to the Decoder as its initial state.");
+    }
+    renderEnc();
+    return;
+  }
+  // decoder phase
+  if(mode === "train"){
+    if(state.decIdx >= TRAIN_STEPS.length){ finish(); return; }
+    var st = TRAIN_STEPS[state.decIdx];
+    var ti = VOCAB.indexOf(st.trueWord);
+    var am = argmax(st.probs);
+    var loss = ceLoss(st.probs[ti]);
+    state.totalLoss += loss;
+    renderBars(st.probs, ti);
+    var ok = (am === ti);
+    addOutTok(VOCAB[am] + (ok ? " ✓" : " ✗"), ok);
+    logLine("Decoder step " + (state.decIdx+1) + ": input “" + st.input + "” → argmax “" + VOCAB[am] +
+      "” (true: “" + st.trueWord + "”, p=" + st.probs[ti].toFixed(2) + ") → loss −log(" + st.probs[ti].toFixed(2) +
+      ") = " + loss.toFixed(2) + (ok ? " — correct." : " — wrong, but teacher forcing feeds the TRUE word next."));
+    state.decIdx++;
+    updateLoss();
+    if(VOCAB[am] === "END" || state.decIdx >= TRAIN_STEPS.length) finish();
+  } else {
+    var probs = PRED_PATH[state.predInput];
+    if(!probs){ finish(); return; }
+    var ti2 = state.decIdx < TRUE_OUT.length ? VOCAB.indexOf(TRUE_OUT[state.decIdx]) : -1;
+    var am2 = argmax(probs);
+    renderBars(probs, ti2);
+    var ok2 = (am2 === ti2);
+    addOutTok(VOCAB[am2] + (ok2 ? " ✓" : " ✗"), ok2);
+    logLine("Decoder step " + (state.decIdx+1) + ": input “" + state.predInput + "” → argmax “" + VOCAB[am2] +
+      "”" + (ti2>=0 ? " (true: “" + TRUE_OUT[state.decIdx] + "”)" : "") +
+      " — prediction mode: this output is fed as the next input. No teacher forcing, no loss, no weight updates.");
+    state.decIdx++;
+    state.predInput = VOCAB[am2];
+    if(VOCAB[am2] === "END" || state.decIdx >= 6) finish();
+  }
+}
+function finish(){
+  state.done = true;
+  el("btnStep").disabled = true;
+  el("phase").textContent = "Phase: done";
+  var mode = el("mode").value;
+  if(mode === "train"){
+    logLine("END reached — generation stops. Total loss = " + state.totalLoss.toFixed(2) +
+      " (video: 1 + 1 + 0.39 = 2.39, average ≈ 0.79). Next: backpropagation → gradients → optimizer update.");
+  } else {
+    logLine("END reached — generation stops. Weights stay frozen at prediction time; a wrong early word can cascade (the video's example outputs the wrong “soch jao lo”).");
+  }
+}
+function reset(){
+  state = freshState();
+  el("log").textContent = "";
+  el("decOut").innerHTML = "";
+  el("bars").innerHTML = "";
+  el("ctxBox").innerHTML = "c = (h<sub>T</sub>, c<sub>T</sub>) — not ready yet";
+  el("phase").textContent = "Phase: encoder";
+  el("btnStep").disabled = false;
+  renderEnc(); updateLoss();
+  logLine("Reset. Press Step to run the Encoder over “think about it”.");
+}
+el("btnStep").addEventListener("click", step);
+el("btnReset").addEventListener("click", reset);
+el("mode").addEventListener("change", reset);
+reset();
+</script>
+</body>
+</html>

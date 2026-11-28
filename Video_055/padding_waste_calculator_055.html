@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 55 — Padding Waste Calculator: Why ANNs Fail on Sequences</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--mut:#94a3b8}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--mut);font-size:13px;margin-bottom:14px;line-height:1.5;max-width:900px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;max-width:1200px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:12px;padding:14px}
+  .card h2{font-size:14px;margin:0 0 8px;color:var(--acc)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+  button{background:#1e293b;color:var(--txt);border:1px solid #334155;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer}
+  button:hover{border-color:var(--acc)}
+  button.active{background:var(--acc);color:#082f49;font-weight:700;border-color:var(--acc)}
+  input[type=range]{width:100%;accent-color:var(--acc)}
+  .vals{font-size:13px;color:var(--mut);line-height:1.7;font-variant-numeric:tabular-nums}
+  .vals b{color:var(--txt)}
+  .big{font-size:22px;font-weight:800;color:var(--txt);font-variant-numeric:tabular-nums}
+  .note{font-size:12px;color:var(--mut);line-height:1.6;margin-top:10px}
+  code{background:#1e293b;padding:1px 5px;border-radius:4px;font-size:12px}
+  .barwrap{height:26px;border-radius:8px;overflow:hidden;display:flex;border:1px solid #334155;margin:8px 0;background:#0f172a}
+  .barones{background:var(--acc)}
+  .barzeros{background:var(--bad);opacity:.55}
+  .barpad{background:#334155}
+  .legend{font-size:12px;color:var(--mut);line-height:1.6}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+  canvas{display:block;width:100%;border-radius:8px;background:#0f172a}
+  .warnbox{border:1px solid var(--warn);border-radius:10px;padding:10px;font-size:13px;line-height:1.6;margin-top:10px}
+  .badbox{border:1px solid var(--bad);border-radius:10px;padding:10px;font-size:13px;line-height:1.6;margin-top:10px}
+</style>
+</head>
+<body>
+<h1>🤖 Day 55 — Padding Waste Calculator</h1>
+<div class="sub">Why can't an ANN handle text? Each word becomes a one-hot vector (a single <code>1</code>, the rest <code>0</code>s),
+the vectors are stacked, and shorter sentences are zero-padded to the longest length. Move the sliders and watch the input size,
+the weight count and the share of zeros. Formulas: <code>input size = L_max × |V|</code> and <code>weights = input size × hidden neurons</code>.
+All numbers here are <b>illustrative</b> calculations from the video's examples — the presets match the video exactly.</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>1 · Controls</h2>
+    <div class="btns" id="presetBtns"></div>
+    <div class="vals" id="ctlVals"></div>
+    <div class="note">Presets: <b>Video demo</b> — 3 sentences, 12 unique words, longest 5 words (a 3-word sentence is 36 inputs, a 4-word sentence is 48).
+    <b>Realistic</b> — vocabulary 10,000, longest 100 words, 10 hidden neurons. <b>Prediction test</b> — train for 100 words, then a 200-word text arrives.</div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Input size &amp; weights</h2>
+    <div class="vals" id="calcVals"></div>
+    <div class="note">Input size = longest length × vocabulary. Weights = input size × first hidden layer size. In the realistic case:
+    100 × 10,000 = 1,000,000 inputs and 1,000,000 × 10 = 10,000,000 weights (1 crore) — for just one 10-neuron layer.</div>
+  </div>
+
+  <div class="card">
+    <h2>3 · How much is zeros?</h2>
+    <div class="barwrap" id="barWrap"></div>
+    <div class="legend" id="barLegend"></div>
+    <div class="vals" id="zeroVals" style="margin-top:8px"></div>
+    <div class="note">Each real word contributes exactly one <code>1</code>. Everything else is <code>0</code>: the rest of each one-hot vector,
+    plus whole padding rows for words the sentence does not have.</div>
+  </div>
+
+  <div class="card">
+    <h2>4 · The padded input (small preview)</h2>
+    <canvas id="gridC" width="360" height="200"></canvas>
+    <div class="vals" id="gridVals"></div>
+    <div class="note">Preview draws at most 12 vocabulary columns and 8 rows (illustrative truncation for display). Blue = the single <code>1</code> per word,
+    dark = <code>0</code>s inside a word vector, grey with red edge = padding rows. The real input uses your full slider values.</div>
+  </div>
+</div>
+
+<div class="grid" style="margin-top:14px">
+  <div class="card">
+    <h2>The four ANN problems (from the video)</h2>
+    <div class="vals">
+      <b>1. Varying input size</b> — sentences have different lengths, but an ANN's input layer is fixed.<br>
+      <b>2. Unnecessary computation</b> — padding fills the input with zeros that still get multiplied by weights.<br>
+      <b>3. Prediction breaks</b> — a 200-word text does not fit a model trained for at most 100 words.<br>
+      <b>4. Sequence lost</b> — all words enter at once, so order and meaning are destroyed. An ANN has no memory.
+    </div>
+    <div class="warnbox">This calculator shows Problems 1–3 as numbers. Problem 4 cannot be fixed by any slider: no padding gives an ANN a memory of word order — which is why RNNs were created.</div>
+  </div>
+  <div class="card">
+    <h2>Prediction-time check</h2>
+    <div class="vals" id="predVals"></div>
+    <div class="note">Set “words in the incoming text” above the longest training length to see Problem 3. The video's example: padded to 100 words, then someone sends 200 words.</div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------- core math (spot-checked in node) ----------
+function inputSize(vocab, maxLen) { return vocab * maxLen; }
+function weightCount(vocab, maxLen, hidden) { return vocab * maxLen * hidden; }
+function zeroStats(vocab, maxLen, actualLen) {
+  var total = vocab * maxLen;
+  var ones = Math.min(actualLen, maxLen);
+  var zeros = total - ones;
+  var padCells = Math.max(0, maxLen - actualLen) * vocab;
+  var inWordZeros = ones * (vocab - 1);
+  return { total: total, ones: ones, zeros: zeros, padCells: padCells, inWordZeros: inWordZeros,
+           pctZeros: total > 0 ? (zeros / total * 100) : 0 };
+}
+function fmt(n) { return n.toLocaleString("en-IN"); }
+
+var PRESETS = [
+  { name: "Video demo (12 words)", vocab: 12, maxLen: 5, hidden: 10, actual: 3, incoming: 5 },
+  { name: "Realistic (10,000 × 100)", vocab: 10000, maxLen: 100, hidden: 10, actual: 100, incoming: 100 },
+  { name: "Prediction test (200 words!)", vocab: 10000, maxLen: 100, hidden: 10, actual: 100, incoming: 200 }
+];
+var state = { vocab: 10000, maxLen: 100, hidden: 10, actual: 100, incoming: 100, preset: 1 };
+
+var SLIDERS = [
+  { key: "vocab", label: "Vocabulary size |V|", min: 5, max: 20000, step: 1 },
+  { key: "maxLen", label: "Longest sentence length L_max (words)", min: 1, max: 200, step: 1 },
+  { key: "hidden", label: "First hidden layer neurons", min: 1, max: 128, step: 1 },
+  { key: "actual", label: "Words in this sentence", min: 1, max: 200, step: 1 },
+  { key: "incoming", label: "Words in incoming text at prediction time", min: 1, max: 300, step: 1 }
+];
+
+function buildControls() {
+  var host = document.getElementById("ctlVals");
+  host.innerHTML = "";
+  SLIDERS.forEach(function (s) {
+    var lab = document.createElement("div");
+    lab.innerHTML = s.label + ": <b id='v_" + s.key + "'></b>";
+    host.appendChild(lab);
+    var inp = document.createElement("input");
+    inp.type = "range"; inp.min = s.min; inp.max = s.max; inp.step = s.step; inp.id = "s_" + s.key;
+    inp.addEventListener("input", function (e) {
+      state[s.key] = +e.target.value; state.preset = -1; render();
+    });
+    host.appendChild(inp);
+  });
+}
+
+function render() {
+  SLIDERS.forEach(function (s) {
+    document.getElementById("s_" + s.key).value = state[s.key];
+    document.getElementById("v_" + s.key).textContent = fmt(state[s.key]);
+  });
+  document.querySelectorAll("#presetBtns button").forEach(function (b, i) {
+    b.classList.toggle("active", i === state.preset);
+  });
+
+  var ins = inputSize(state.vocab, state.maxLen);
+  var wts = weightCount(state.vocab, state.maxLen, state.hidden);
+  var zs = zeroStats(state.vocab, state.maxLen, state.actual);
+
+  document.getElementById("calcVals").innerHTML =
+    "Input size = <b>" + fmt(state.maxLen) + " × " + fmt(state.vocab) + "</b><br>" +
+    "<span class='big'>" + fmt(ins) + "</span> numbers<br><br>" +
+    "Weights to first hidden layer = <b>" + fmt(ins) + " × " + fmt(state.hidden) + "</b><br>" +
+    "<span class='big'>" + fmt(wts) + "</span> weights" +
+    (wts === 10000000 ? " <b>(1 crore)</b>" : "");
+
+  var pOnes = zs.total > 0 ? (zs.ones / zs.total * 100) : 0;
+  var pPad = zs.total > 0 ? (zs.padCells / zs.total * 100) : 0;
+  var pIn = Math.max(0, 100 - pOnes - pPad);
+  document.getElementById("barWrap").innerHTML =
+    "<div class='barones' style='width:" + Math.max(pOnes, 0.6) + "%'></div>" +
+    "<div class='barzeros' style='width:" + pIn + "%'></div>" +
+    "<div class='barpad' style='width:" + pPad + "%'></div>";
+  document.getElementById("barLegend").innerHTML =
+    "<span class='sw' style='background:#38bdf8'></span>ones (" + fmt(zs.ones) + ") &nbsp;" +
+    "<span class='sw' style='background:#f43f5e;opacity:.55'></span>zeros inside word vectors (" + fmt(zs.inWordZeros) + ") &nbsp;" +
+    "<span class='sw' style='background:#334155'></span>padding cells (" + fmt(zs.padCells) + ")";
+  document.getElementById("zeroVals").innerHTML =
+    "Total cells: <b>" + fmt(zs.total) + "</b> · ones: <b>" + fmt(zs.ones) + "</b> · zeros: <b>" + fmt(zs.zeros) + "</b><br>" +
+    "Zeros: <span class='big'>" + zs.pctZeros.toFixed(3) + "%</span> of the input" +
+    (state.actual < state.maxLen
+      ? "<br>Padding rows: <b>" + fmt(state.maxLen - state.actual) + "</b> of " + fmt(state.maxLen) + " rows are pure waste."
+      : "<br>This sentence fills every row — yet almost everything is still zeros.");
+
+  // preview grid: at most 12 cols, 8 rows
+  var cols = Math.min(state.vocab, 12), rows = Math.min(state.maxLen, 8);
+  var cv = document.getElementById("gridC"), ctx = cv.getContext("2d");
+  var cw = cv.width / cols, ch = cv.height / rows;
+  ctx.fillStyle = "#0f172a"; ctx.fillRect(0, 0, cv.width, cv.height);
+  for (var r = 0; r < rows; r++) {
+    var isPad = r >= state.actual;
+    var oneCol = (r * 5 + 2) % cols; // illustrative position of the single 1
+    for (var c = 0; c < cols; c++) {
+      var x = c * cw, y = r * ch;
+      if (!isPad && c === oneCol) ctx.fillStyle = "#38bdf8";
+      else if (isPad) ctx.fillStyle = "#1e293b";
+      else ctx.fillStyle = "#0b1220";
+      ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2);
+      ctx.strokeStyle = isPad ? "#f43f5e" : "#475569"; ctx.lineWidth = 1;
+      ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2);
+      if (!isPad && c === oneCol) {
+        ctx.fillStyle = "#082f49"; ctx.font = "bold 12px system-ui";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("1", x + cw / 2, y + ch / 2);
+      }
+    }
+  }
+  document.getElementById("gridVals").innerHTML =
+    "Showing <b>" + rows + " rows × " + cols + " cols</b> of the real <b>" + fmt(state.maxLen) + " × " + fmt(state.vocab) + "</b> input" +
+    (state.vocab > 12 || state.maxLen > 8 ? " (truncated for display)" : "") + ".";
+
+  var fits = state.incoming <= state.maxLen;
+  document.getElementById("predVals").innerHTML =
+    "Model trained / padded for at most <b>" + fmt(state.maxLen) + " words</b> (input size " + fmt(ins) + ").<br>" +
+    "Incoming text: <b>" + fmt(state.incoming) + " words</b> (would need input size " + fmt(state.incoming * state.vocab) + ").<br>" +
+    (fits
+      ? "<span style='color:#4ade80;font-weight:700'>Fits.</span> The text is no longer than the padded length."
+      : "<span style='color:#f43f5e;font-weight:700'>Does not fit — Problem 3.</span> The model was never trained for this size; prediction breaks.");
+}
+
+PRESETS.forEach(function (p, i) {
+  var b = document.createElement("button");
+  b.textContent = p.name;
+  b.onclick = function () {
+    state.vocab = p.vocab; state.maxLen = p.maxLen; state.hidden = p.hidden;
+    state.actual = p.actual; state.incoming = p.incoming; state.preset = i; render();
+  };
+  document.getElementById("presetBtns").appendChild(b);
+});
+buildControls();
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 69 — Attention Weight Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--text:#e2e8f0;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;padding:16px}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:20px;margin:4px 0 2px}
+  .sub{color:var(--acc);font-size:13px;margin-bottom:12px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:10px;padding:14px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button{background:#132a3a;color:var(--text);border:1px solid var(--acc);border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button.primary{background:var(--acc);color:#082f49;font-weight:700}
+  button.active{background:var(--good);color:#052e16;border-color:var(--good);font-weight:700}
+  label{font-size:13px}
+  select{background:#132a3a;color:var(--text);border:1px solid var(--acc);border-radius:8px;padding:7px}
+  input[type=range]{flex:1;min-width:140px}
+  .slider-row{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px}
+  .slider-name{width:150px;text-align:right}
+  .slider-val{width:52px}
+  .bars{margin-top:8px}
+  .bar-row{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:13px}
+  .bar-name{width:150px;text-align:right}
+  .bar-track{flex:1;background:#1e293b;border-radius:4px;height:16px;overflow:hidden}
+  .bar-fill{height:100%;background:var(--acc)}
+  .bar-fill.dominant{background:var(--good)}
+  .bar-val{width:60px}
+  .vec{font-family:ui-monospace,Consolas,monospace;font-size:13px;line-height:1.6;white-space:pre-wrap}
+  .vec b{color:var(--warn)}
+  .note{font-size:12px;color:#94a3b8}
+  .heat{border-collapse:collapse;margin-top:8px}
+  .heat th,.heat td{border:1px solid #1e293b;padding:8px 10px;text-align:center;font-size:13px;min-width:74px}
+  .heat th{background:#132a3a}
+  .heat tr.cur td{outline:2px solid var(--warn);outline-offset:-2px}
+  .formula{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:var(--warn)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Attention Weight Explorer — Day 69</h1>
+  <div class="sub">Running example from the video: “turn off the lights” → “light band karo END” · encoder states h<sub>1</sub>…h<sub>4</sub>, decoder steps i = 1…4 · 4 × 4 = 16 weights α<sub>ij</sub></div>
+
+  <div class="card">
+    <div class="row">
+      <b>Decoder step i:</b>
+      <button class="step-btn" data-step="0">i=1 “light”</button>
+      <button class="step-btn" data-step="1">i=2 “band”</button>
+      <button class="step-btn" data-step="2">i=3 “karo”</button>
+      <button class="step-btn" data-step="3">i=4 “END”</button>
+    </div>
+    <p class="note">In the real model the α values come from the small alignment network: <span class="formula">α<sub>ij</sub> = f(h<sub>j</sub>, s<sub>i−1</sub>)</span>.
+      Here the sliders stand in for that network's output so you can see what the weighted sum does.
+      All α values and h vectors below are <b>illustrative</b> (h<sub>1</sub> = [1, 5, 6, 3] is the video's own example vector; the others are invented for this demo).
+      The video defines α as alignment scores from the network and does not state a normalisation rule — presets here sum to 1 only for display, and the “Normalise row” button is a display helper, not part of the video's formula.</p>
+    <div class="row">
+      <span class="note">Presets for current step:</span>
+      <button id="btnPresetLight">“light” preset (mostly h<sub>4</sub>)</button>
+      <button id="btnPresetBand">“band” preset (h<sub>1</sub>+h<sub>2</sub>)</button>
+      <button id="btnUniform">Uniform 0.25 each</button>
+      <button id="btnNormalise">Normalise row (÷ sum)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <b>Attention weights α<sub>i1</sub>…α<sub>i4</sub> for the current step</b>
+    <div id="sliders"></div>
+    <div class="bars" id="bars"></div>
+    <div class="vec" id="sumBox"></div>
+  </div>
+
+  <div class="card">
+    <b>Weighted-sum context vector</b> <span class="formula">c<sub>i</sub> = Σ<sub>j</sub> α<sub>ij</sub> · h<sub>j</sub></span>
+    <div class="vec" id="vecBox"></div>
+    <p class="note">Decoder step i then receives three inputs: y<sub>i</sub> (teacher forcing), s<sub>i−1</sub> (previous decoder state) and this fresh c<sub>i</sub>.
+      Note dim(c<sub>i</sub>) = dim(h<sub>j</sub>) = 4, exactly as in the video.</p>
+  </div>
+
+  <div class="card">
+    <b>All 16 weights α<sub>ij</sub> (heatmap)</b> <span class="note">— rows: output words, columns: input words. Current step highlighted.</span>
+    <div id="heatBox"></div>
+  </div>
+
+  <div class="card">
+    <b>Try this</b>
+    <p class="note">1) On step i=1, push α<sub>14</sub> to 1.00 and the others to 0 — c<sub>1</sub> becomes exactly h<sub>4</sub> (“lights”), which is what “light” needs.<br>
+    2) On step i=2, load the “band” preset — c<sub>2</sub> is dominated by h<sub>1</sub> (“turn”) and h<sub>2</sub> (“off”).<br>
+    3) Set every α to 0.25 — no word dominates; compare c<sub>i</sub> with the focused cases.<br>
+    4) Double every α in a row — the direction of c<sub>i</sub> stays the same but its size doubles: the weighted sum scales with the weights.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------- pure logic (also exercised by node checks) ----------
+var IN_WORDS = ["turn", "off", "the", "lights"];
+var OUT_WORDS = ["light", "band", "karo", "END"];
+// Illustrative 4-dim encoder states. h1 is the video's example [1,5,6,3]; h2..h4 invented for this demo.
+var H_STATES = [
+  [1, 5, 6, 3],
+  [4, 1, 2, 5],
+  [0, 3, 1, 2],
+  [2, 0, 4, 1]
+];
+var PRESETS = {
+  light: [0.05, 0.05, 0.10, 0.80],
+  band:  [0.45, 0.40, 0.05, 0.10],
+  karo:  [0.30, 0.25, 0.20, 0.25],
+  end:   [0.25, 0.25, 0.25, 0.25],
+  uniform: [0.25, 0.25, 0.25, 0.25]
+};
+function sumArr(a){ var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return s; }
+function argmaxIdx(a){ var m = 0; for (var i = 1; i < a.length; i++){ if (a[i] > a[m]) m = i; } return m; }
+function scaleVec(a, v){ var out = []; for (var i = 0; i < v.length; i++) out.push(a * v[i]); return out; }
+function addVecs(a, b){ var out = []; for (var i = 0; i < a.length; i++) out.push(a[i] + b[i]); return out; }
+// c_i = sum_j alpha_ij * h_j  (the video's formula)
+function computeContext(alphas, hStates){
+  var dim = hStates[0].length;
+  var c = []; for (var d = 0; d < dim; d++) c.push(0);
+  var terms = [];
+  for (var j = 0; j < alphas.length; j++){
+    var t = scaleVec(alphas[j], hStates[j]);
+    terms.push(t);
+    c = addVecs(c, t);
+  }
+  return { terms: terms, c: c };
+}
+function normalizeRow(a){
+  var s = sumArr(a);
+  if (s === 0) return a.slice();
+  var out = []; for (var i = 0; i < a.length; i++) out.push(a[i] / s);
+  return out;
+}
+function fmtVec(v){ return "[" + v.map(function(x){ return x.toFixed(2); }).join(", ") + "]"; }
+
+// ---------- UI state ----------
+var state = { step: 0, alphas: [PRESETS.light.slice(), PRESETS.band.slice(), PRESETS.karo.slice(), PRESETS.end.slice()] };
+function el(id){ return document.getElementById(id); }
+
+function renderSliders(){
+  var html = "";
+  var row = state.alphas[state.step];
+  for (var j = 0; j < 4; j++){
+    html += '<div class="slider-row"><span class="slider-name">α<sub>' + (state.step + 1) + (j + 1) + '</sub> · h<sub>' + (j + 1) + '</sub> “' + IN_WORDS[j] + '”</span>' +
+      '<input type="range" min="0" max="1" step="0.01" value="' + row[j] + '" data-j="' + j + '">' +
+      '<span class="slider-val">' + row[j].toFixed(2) + '</span></div>';
+  }
+  el("sliders").innerHTML = html;
+  var inputs = el("sliders").querySelectorAll("input[type=range]");
+  for (var k = 0; k < inputs.length; k++){
+    inputs[k].addEventListener("input", function(ev){
+      var jj = parseInt(ev.target.getAttribute("data-j"), 10);
+      state.alphas[state.step][jj] = parseFloat(ev.target.value);
+      renderAll(false);
+    });
+  }
+}
+function renderBars(){
+  var row = state.alphas[state.step];
+  var dom = argmaxIdx(row);
+  var html = "";
+  for (var j = 0; j < 4; j++){
+    var cls = "bar-fill" + (j === dom ? " dominant" : "");
+    html += '<div class="bar-row"><span class="bar-name">α<sub>' + (state.step + 1) + (j + 1) + '</sub> “' + IN_WORDS[j] + '”</span>' +
+      '<div class="bar-track"><div class="' + cls + '" style="width:' + (row[j] * 100).toFixed(1) + '%"></div></div>' +
+      '<span class="bar-val">' + row[j].toFixed(2) + (j === dom ? " ★" : "") + '</span></div>';
+  }
+  el("bars").innerHTML = html;
+  el("sumBox").innerHTML = "Sum of α in this row = <b>" + sumArr(row).toFixed(2) + "</b> · dominant: <b>h<sub>" + (dom + 1) + "</sub> “" + IN_WORDS[dom] + "”</b> (α = " + row[dom].toFixed(2) + ")";
+}
+function renderVec(){
+  var row = state.alphas[state.step];
+  var res = computeContext(row, H_STATES);
+  var lines = [];
+  for (var j = 0; j < 4; j++){
+    lines.push("α<sub>" + (state.step + 1) + (j + 1) + "</sub>·h<sub>" + (j + 1) + "</sub> = " + row[j].toFixed(2) + " × " + fmtVec(H_STATES[j]) + " = " + fmtVec(res.terms[j]));
+  }
+  lines.push("<b>c<sub>" + (state.step + 1) + "</sub> = " + fmtVec(res.c) + "</b>  (4-dimensional, same as each h<sub>j</sub>)");
+  el("vecBox").innerHTML = lines.join("\n");
+}
+function heatColor(v){
+  // light blue -> dark blue, matching the figure's Blues scale (v in 0..1)
+  var t = Math.max(0, Math.min(1, v));
+  var r = Math.round(239 - 200 * t), g = Math.round(246 - 150 * t), b = Math.round(255 - 60 * t);
+  return "rgb(" + r + "," + g + "," + b + ")";
+}
+function renderHeat(){
+  var html = '<table class="heat"><tr><th></th>';
+  for (var j = 0; j < 4; j++) html += "<th>“" + IN_WORDS[j] + "”<br>h<sub>" + (j + 1) + "</sub></th>";
+  html += "</tr>";
+  for (var i = 0; i < 4; i++){
+    html += '<tr' + (i === state.step ? ' class="cur"' : "") + "><th>“" + OUT_WORDS[i] + "” i=" + (i + 1) + "</th>";
+    for (var jj = 0; jj < 4; jj++){
+      var v = state.alphas[i][jj];
+      var tc = v >= 0.35 ? "#ffffff" : "#0f172a";
+      html += '<td style="background:' + heatColor(v) + ";color:" + tc + '"><b>' + v.toFixed(2) + "</b></td>";
+    }
+    html += "</tr>";
+  }
+  html += "</table>";
+  el("heatBox").innerHTML = html;
+}
+function renderSteps(){
+  var btns = document.querySelectorAll(".step-btn");
+  for (var k = 0; k < btns.length; k++){
+    var s = parseInt(btns[k].getAttribute("data-step"), 10);
+    btns[k].className = "step-btn" + (s === state.step ? " active" : "");
+  }
+}
+function renderAll(withSliders){
+  if (withSliders) renderSliders();
+  else {
+    // keep slider positions in sync without rebuilding (avoids losing drag focus)
+    var inputs = el("sliders").querySelectorAll("input[type=range]");
+    var vals = el("sliders").querySelectorAll(".slider-val");
+    for (var k = 0; k < inputs.length; k++){
+      inputs[k].value = state.alphas[state.step][k];
+      vals[k].textContent = state.alphas[state.step][k].toFixed(2);
+    }
+  }
+  renderSteps(); renderBars(); renderVec(); renderHeat();
+}
+var stepBtns = document.querySelectorAll(".step-btn");
+for (var b = 0; b < stepBtns.length; b++){
+  stepBtns[b].addEventListener("click", function(ev){
+    state.step = parseInt(ev.currentTarget.getAttribute("data-step"), 10);
+    renderAll(true);
+  });
+}
+el("btnPresetLight").addEventListener("click", function(){ state.alphas[state.step] = PRESETS.light.slice(); renderAll(true); });
+el("btnPresetBand").addEventListener("click", function(){ state.alphas[state.step] = PRESETS.band.slice(); renderAll(true); });
+el("btnUniform").addEventListener("click", function(){ state.alphas[state.step] = PRESETS.uniform.slice(); renderAll(true); });
+el("btnNormalise").addEventListener("click", function(){ state.alphas[state.step] = normalizeRow(state.alphas[state.step]); renderAll(true); });
+renderAll(true);
+</script>
+</body>
+</html>

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 34 — SGD with Momentum Explorer</title>
+<style>
+  body { background:#0f172a; color:#e2e8f0; font-family:system-ui, sans-serif; margin:0; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:#94a3b8; margin:0 0 12px; font-size:14px; max-width:760px; }
+  canvas { background:#0b1220; border:1px solid #334155; border-radius:8px; cursor:crosshair; max-width:100%; }
+  .controls { display:flex; flex-wrap:wrap; gap:18px; margin:12px 0; align-items:center; }
+  label { font-size:14px; }
+  input[type=range] { width:160px; vertical-align:middle; }
+  button { background:#0b1220; color:#e2e8f0; border:1px solid #38bdf8; border-radius:6px; padding:6px 14px; cursor:pointer; font-size:14px; }
+  button:hover { background:#1e293b; }
+  .readout { font-family:ui-monospace, monospace; font-size:13px; background:#0b1220; border:1px solid #334155; border-radius:8px; padding:10px 14px; max-width:760px; line-height:1.7; }
+  .sgd { color:#f43f5e; } .mom { color:#4ade80; }
+  code { color:#38bdf8; }
+</style>
+</head>
+<body>
+<h1>Day 34 — SGD with Momentum Explorer</h1>
+<p class="sub">Click anywhere on the contour to set the start point, then press Run. The surface has a shallow local minimum (left) and a deeper global minimum (right), like the closing tool in the video. Plain SGD uses <code>w = w - alpha * grad</code>; momentum keeps a velocity <code>V = beta * V + alpha * grad</code> and updates <code>w = w - V</code>. With beta = 0, momentum reduces exactly to plain SGD.</p>
+<canvas id="cv" width="760" height="440"></canvas>
+<div class="controls">
+  <label>alpha (learning rate) <input id="alpha" type="range" min="0.005" max="0.12" step="0.005" value="0.03"> <span id="alphaVal">0.030</span></label>
+  <label>beta (decay factor) <input id="beta" type="range" min="0" max="0.99" step="0.01" value="0.9"> <span id="betaVal">0.90</span></label>
+  <button id="run">Run</button>
+  <button id="reset">Reset</button>
+</div>
+<div class="readout" id="out">Click the contour to choose a start point.</div>
+<script>
+"use strict";
+// Two-minima surface: shallow local pit left, deeper global pit right.
+// L(x,y) = 0.08*(x^2-4)^2 - 0.5*x + 1.5*y^2
+function loss(x, y) { return 0.08 * Math.pow(x * x - 4, 2) - 0.5 * x + 1.5 * y * y; }
+function grad(x, y) { return [0.32 * x * (x * x - 4) - 0.5, 3 * y]; }
+
+var XMIN = -3.6, XMAX = 3.6, YMIN = -2.2, YMAX = 2.2;
+var cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+var start = null, paths = null;
+
+function toPx(x, y) {
+  return [(x - XMIN) / (XMAX - XMIN) * cv.width, cv.height - (y - YMIN) / (YMAX - YMIN) * cv.height];
+}
+function toData(px, py) {
+  return [XMIN + px / cv.width * (XMAX - XMIN), YMIN + (cv.height - py) / cv.height * (YMAX - YMIN)];
+}
+
+function drawContours() {
+  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, cv.width, cv.height);
+  var cell = 8, x, y, p, v;
+  for (var j = 0; j < cv.height; j += cell) {
+    for (var i = 0; i < cv.width; i += cell) {
+      var d = toData(i + cell / 2, j + cell / 2);
+      v = loss(d[0], d[1]);
+      var band = Math.floor(v * 2) % 2 === 0;
+      var t = Math.max(0, Math.min(1, (v + 1) / 9));
+      var r = Math.round(20 + t * 120), g = Math.round(30 + t * 90), b = Math.round(70 + (1 - t) * 90);
+      ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")";
+      ctx.globalAlpha = band ? 0.55 : 0.35;
+      ctx.fillRect(i, j, cell, cell);
+    }
+  }
+  ctx.globalAlpha = 1;
+  // minima markers
+  var mins = [[-1.76, 0, "local min"], [2.15, 0, "global min"]];
+  ctx.font = "12px system-ui"; ctx.fillStyle = "#e2e8f0";
+  mins.forEach(function (m) {
+    p = toPx(m[0], m[1]);
+    ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fillStyle = "#38bdf8"; ctx.fill();
+    ctx.fillStyle = "#e2e8f0"; ctx.fillText(m[2], p[0] - 26, p[1] - 10);
+  });
+}
+
+function simulate(sx, sy, alpha, beta, steps) {
+  var x = sx, y = sy, vx = 0, vy = 0, pts = [[x, y]], g;
+  for (var i = 0; i < steps; i++) {
+    g = grad(x, y);
+    vx = beta * vx + alpha * g[0];
+    vy = beta * vy + alpha * g[1];
+    x -= vx; y -= vy;
+    pts.push([x, y]);
+  }
+  return { pts: pts, vx: vx, vy: vy };
+}
+
+function drawPath(pts, color) {
+  ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+  pts.forEach(function (pt, i) {
+    var p = toPx(pt[0], pt[1]);
+    if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+  });
+  ctx.stroke();
+  var last = toPx(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+  ctx.beginPath(); ctx.arc(last[0], last[1], 5, 0, 7); ctx.fillStyle = color; ctx.fill();
+}
+
+function render() {
+  drawContours();
+  if (start) {
+    var p = toPx(start[0], start[1]);
+    ctx.beginPath(); ctx.arc(p[0], p[1], 7, 0, 7); ctx.fillStyle = "#fbbf24"; ctx.fill();
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2; ctx.stroke();
+  }
+  if (paths) { drawPath(paths.sgd.pts, "#f43f5e"); drawPath(paths.mom.pts, "#4ade80"); }
+}
+
+function fmt(n) { return (Math.round(n * 1000) / 1000).toFixed(3); }
+
+function run() {
+  if (!start) { document.getElementById("out").textContent = "Click the contour first to set a start point."; return; }
+  var alpha = parseFloat(document.getElementById("alpha").value);
+  var beta = parseFloat(document.getElementById("beta").value);
+  var steps = 120;
+  var sgd = simulate(start[0], start[1], alpha, 0, steps);
+  var mom = simulate(start[0], start[1], alpha, beta, steps);
+  paths = { sgd: sgd, mom: mom };
+  render();
+  var se = sgd.pts[sgd.pts.length - 1], me = mom.pts[mom.pts.length - 1];
+  var mem = beta >= 1 ? "infinite" : (Math.round(1 / (1 - beta) * 10) / 10);
+  document.getElementById("out").innerHTML =
+    "Start (" + fmt(start[0]) + ", " + fmt(start[1]) + "), alpha=" + alpha + ", beta=" + beta +
+    " (velocity averages roughly the past " + mem + " velocities)<br>" +
+    "<span class='sgd'>Plain SGD</span> ended at (" + fmt(se[0]) + ", " + fmt(se[1]) + "), loss=" + fmt(loss(se[0], se[1])) + "<br>" +
+    "<span class='mom'>Momentum</span> ended at (" + fmt(me[0]) + ", " + fmt(me[1]) + "), loss=" + fmt(loss(me[0], me[1])) +
+    ", final velocity V=(" + fmt(mom.vx) + ", " + fmt(mom.vy) + ")";
+}
+
+cv.addEventListener("click", function (e) {
+  var r = cv.getBoundingClientRect();
+  var px = (e.clientX - r.left) * cv.width / r.width;
+  var py = (e.clientY - r.top) * cv.height / r.height;
+  start = toData(px, py); paths = null; render();
+  document.getElementById("out").textContent = "Start set at (" + fmt(start[0]) + ", " + fmt(start[1]) + "). Press Run.";
+});
+document.getElementById("run").addEventListener("click", run);
+document.getElementById("reset").addEventListener("click", function () {
+  start = null; paths = null; render();
+  document.getElementById("out").textContent = "Click the contour to choose a start point.";
+});
+document.getElementById("alpha").addEventListener("input", function (e) {
+  document.getElementById("alphaVal").textContent = parseFloat(e.target.value).toFixed(3);
+});
+document.getElementById("beta").addEventListener("input", function (e) {
+  document.getElementById("betaVal").textContent = parseFloat(e.target.value).toFixed(2);
+});
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 57 — RNN Sentiment Analysis Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--panel2:#111c33;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--line:#1e293b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.55}
+  .wrap{max-width:980px;margin:0 auto;padding:20px 16px 48px}
+  h1{font-size:24px;margin:8px 0 4px}
+  h2{font-size:18px;margin:26px 0 8px;color:var(--acc)}
+  h3{font-size:15px;margin:16px 0 6px}
+  p{color:var(--txt)}
+  .mut{color:var(--mut)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  textarea{width:100%;min-height:110px;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+  input[type=number]{width:90px;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+  input[type=text]{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+  select{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+  button{background:var(--acc);color:#0b1220;border:0;border-radius:10px;padding:9px 14px;font-weight:700;cursor:pointer}
+  button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  table{width:100%;border-collapse:collapse;margin:8px 0;font-size:13.5px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);color:var(--txt)}
+  code{background:var(--panel2);padding:1px 5px;border-radius:6px;font-size:12.5px}
+  .pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;margin:2px 4px 2px 0;background:var(--panel2)}
+  .good{color:var(--good)} .warn{color:var(--warn)} .bad{color:var(--bad)} .acc{color:var(--acc)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:760px){.grid{grid-template-columns:1fr}}
+  .bar{height:22px;border-radius:8px;overflow:hidden;display:flex;border:1px solid var(--line);margin:8px 0}
+  .bar .real{background:var(--good)} .bar .zero{background:#1e293b}
+  .small{font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>🤖 Day 57 — RNN Sentiment Analysis Explorer</h1>
+<p class="mut">Tokenizer → integer encoding → padding → SimpleRNN, plus the Embedding version. Numbers match the video: IMDB 25,000 + 25,000 reviews, maxlen 50, SimpleRNN(32), Embedding(10000, 2).</p>
+
+<h2>1. Tokenizer &amp; vocabulary builder</h2>
+<div class="card">
+<p>Edit the small document (one sentence per line), then build the vocabulary. This mirrors Keras <code>Tokenizer(oov_token='&lt;OOV&gt;')</code> + <code>fit_on_texts</code>: lowercase, strip punctuation, split on whitespace. Index 1 is reserved for <code>&lt;OOV&gt;</code>, matching Keras behaviour where the OOV token takes the first index.</p>
+<textarea id="docs">go india
+india will win
+go india go
+india is great</textarea>
+<div class="row">
+  <button id="btnFit">Fit on texts (build vocabulary)</button>
+  <span id="vocabInfo" class="mut"></span>
+</div>
+<div id="vocabOut"></div>
+<h3>Try an unseen word (OOV)</h3>
+<div class="row">
+  <input type="text" id="oovTest" value="go pakistan" size="26">
+  <button class="ghost" id="btnOov">Convert to sequence</button>
+  <span id="oovOut"></span>
+</div>
+<p class="small mut">Any word never seen during fitting is replaced by the OOV index instead of breaking the pipeline — exactly why the video passes <code>oov_token</code>.</p>
+</div>
+
+<h2>2. texts_to_sequences + pad_sequences</h2>
+<div class="card">
+<div class="row">
+  <label>maxlen <input type="number" id="maxlen" value="5" min="1" max="50"></label>
+  <label>padding
+    <select id="padding"><option value="post">post (zeros at end)</option><option value="pre">pre (zeros at start)</option></select>
+  </label>
+  <button id="btnPad">Convert + pad</button>
+</div>
+<div id="seqOut"></div>
+<p class="small mut">Sequences longer than maxlen are truncated from the start in Keras by default (truncating='pre'), keeping the last words — try maxlen 3 to see it. In the IMDB run the video uses <code>pad_sequences(maxlen=50)</code> to trim every review to 50 words.</p>
+</div>
+
+<h2>3. Sparsity visualiser (video numbers)</h2>
+<div class="card">
+<div class="row">
+  <label>Longest review <input type="number" id="longLen" value="2000" min="1"></label>
+  <label>Short review <input type="number" id="shortLen" value="20" min="0"></label>
+  <button class="ghost" id="btnSparse">Show padding waste</button>
+</div>
+<div id="sparseOut"></div>
+<p class="small mut">Video example: 2,000 − 20 = 1,980 zeros. An embedding instead gives each word a dense vector (dim 2 in the video models; 32 mentioned as an example dimension).</p>
+</div>
+
+<h2>4. Parameter calculator — both IMDB models</h2>
+<div class="card">
+<div class="row">
+  <label>Vocab size <input type="number" id="vocabSize" value="10000" min="1"></label>
+  <label>Embedding dim <input type="number" id="embDim" value="2" min="1"></label>
+  <label>RNN units <input type="number" id="units" value="32" min="1"></label>
+  <label>Input dim (no embedding) <input type="number" id="inputDim" value="1" min="1"></label>
+  <button id="btnParams">Calculate</button>
+</div>
+<div class="grid">
+  <div>
+    <h3 class="acc">Approach 1 — integer encoding</h3>
+    <div id="paramsA"></div>
+  </div>
+  <div>
+    <h3 class="good">Approach 2 — Embedding first</h3>
+    <div id="paramsB"></div>
+  </div>
+</div>
+<p class="small mut">Formulas: SimpleRNN = (d × u) + (u × u) + u · Dense(1) = u × 1 + 1 · Embedding = vocab × dim. Video check: (1×32)+(32×32)+32 = 1,088 · (2×32)+(32×32)+32 = 1,120 · 10,000×2 = 20,000 · Dense = 33.</p>
+</div>
+
+<h2>5. What the Embedding layer does (illustrative)</h2>
+<div class="card">
+<p>With the video demo settings — vocabulary 17 words, dim 2 — the Embedding matrix has 17 × 2 = 34 weights. Each word index picks one row: a 2-number dense vector. A 5-word review therefore becomes 5 × 2 = 10 numbers before the RNN.</p>
+<div id="embOut"></div>
+<p class="small mut">The vector values below are <b>illustrative random values</b> (like the untrained <code>model.predict</code> in the video) — the video does not give trained weights. In a real model these 34 weights are learned together with the RNN.</p>
+</div>
+
+<p class="mut small">Day 57 · RNN Sentiment Analysis in Keras · Approach 1: Tokenizer + SimpleRNN(32) · Approach 2: Embedding(10000, 2) + SimpleRNN(32) · Next: Day 58 — Types of RNN.</p>
+</div>
+
+<script>
+"use strict";
+var state = { wordIndex: {}, wordCounts: {}, vocabSize: 0 };
+
+function tokenize(text) {
+  return text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(function(w){ return w.length > 0; });
+}
+
+function fitTokenizer() {
+  var lines = document.getElementById("docs").value.split("\n").filter(function(l){ return l.trim().length > 0; });
+  var counts = {};
+  var order = [];
+  lines.forEach(function(line){
+    tokenize(line).forEach(function(w){
+      if (!(w in counts)) { counts[w] = 0; order.push(w); }
+      counts[w]++;
+    });
+  });
+  // Keras reserves index 1 for OOV when oov_token is set; real words start at 2,
+  // ordered by frequency (ties keep first-seen order).
+  var sorted = order.slice().sort(function(a, b){ return counts[b] - counts[a]; });
+  var wordIndex = { "<OOV>": 1 };
+  sorted.forEach(function(w, i){ wordIndex[w] = i + 2; });
+  state.wordIndex = wordIndex;
+  state.wordCounts = counts;
+  state.vocabSize = sorted.length;
+
+  document.getElementById("vocabInfo").textContent =
+    "Vocabulary: " + sorted.length + " unique words (+ <OOV> at index 1). Video demo doc had 17 unique words.";
+  var html = "<table><tr><th>Word</th><th>word_index</th><th>word_counts</th></tr>";
+  sorted.forEach(function(w){
+    html += "<tr><td>" + w + "</td><td>" + wordIndex[w] + "</td><td>" + counts[w] + "</td></tr>";
+  });
+  html += "</table>";
+  document.getElementById("vocabOut").innerHTML = html;
+  renderSequences();
+}
+
+function textToSequence(text) {
+  return tokenize(text).map(function(w){
+    return (w in state.wordIndex) ? state.wordIndex[w] : 1; // 1 = <OOV>
+  });
+}
+
+function padSequence(seq, maxlen, padding) {
+  var s = seq.slice();
+  if (s.length > maxlen) { s = s.slice(s.length - maxlen); } // Keras truncating='pre' default
+  var zeros = [];
+  for (var i = 0; i < maxlen - s.length; i++) { zeros.push(0); }
+  return (padding === "pre") ? zeros.concat(s) : s.concat(zeros);
+}
+
+function renderSequences() {
+  var maxlen = Math.max(1, parseInt(document.getElementById("maxlen").value, 10) || 5);
+  var padding = document.getElementById("padding").value;
+  var lines = document.getElementById("docs").value.split("\n").filter(function(l){ return l.trim().length > 0; });
+  var html = "<table><tr><th>Sentence</th><th>texts_to_sequences</th><th>pad_sequences (maxlen=" + maxlen + ", " + padding + ")</th></tr>";
+  lines.forEach(function(line){
+    var seq = textToSequence(line);
+    var padded = padSequence(seq, maxlen, padding);
+    html += "<tr><td>" + line.trim() + "</td><td>[" + seq.join(", ") + "]</td><td>[" + padded.join(", ") + "]</td></tr>";
+  });
+  html += "</table>";
+  document.getElementById("seqOut").innerHTML = html;
+}
+
+function renderSparsity() {
+  var longLen = Math.max(1, parseInt(document.getElementById("longLen").value, 10) || 2000);
+  var shortLen = Math.max(0, parseInt(document.getElementById("shortLen").value, 10) || 0);
+  if (shortLen > longLen) { shortLen = longLen; }
+  var zeros = longLen - shortLen;
+  var pct = (100 * zeros / longLen).toFixed(1);
+  var realPct = (100 * shortLen / longLen).toFixed(1);
+  var html = "<p>Short review padded to " + longLen.toLocaleString() + ": <b class='good'>" + shortLen.toLocaleString() +
+    " real indices</b> + <b class='bad'>" + zeros.toLocaleString() + " zeros</b> (" + pct + "% zeros).</p>" +
+    "<div class='bar'><div class='real' style='width:" + realPct + "%'></div><div class='zero' style='width:" + pct + "%'></div></div>" +
+    "<p class='small mut'>Green = real words · dark = padding zeros. Video numbers: 20 real + 1,980 zeros = 2,000.</p>";
+  document.getElementById("sparseOut").innerHTML = html;
+}
+
+function rnnParams(d, u) { return (d * u) + (u * u) + u; }
+
+function renderParams() {
+  var vocab = Math.max(1, parseInt(document.getElementById("vocabSize").value, 10) || 10000);
+  var dim = Math.max(1, parseInt(document.getElementById("embDim").value, 10) || 2);
+  var u = Math.max(1, parseInt(document.getElementById("units").value, 10) || 32);
+  var d = Math.max(1, parseInt(document.getElementById("inputDim").value, 10) || 1);
+  var dense = u * 1 + 1;
+
+  var rnnA = rnnParams(d, u);
+  var totalA = rnnA + dense;
+  document.getElementById("paramsA").innerHTML =
+    "<table><tr><th>Layer</th><th>Calculation</th><th>Params</th></tr>" +
+    "<tr><td>SimpleRNN(" + u + ")</td><td>(" + d + "×" + u + ") + (" + u + "×" + u + ") + " + u + "</td><td>" + rnnA.toLocaleString() + "</td></tr>" +
+    "<tr><td>Dense(1, sigmoid)</td><td>" + u + "×1 + 1</td><td>" + dense.toLocaleString() + "</td></tr>" +
+    "<tr><td><b>Total</b></td><td></td><td><b>" + totalA.toLocaleString() + "</b></td></tr></table>" +
+    "<p class='small mut'>Video: d=1, u=32 → 1,088 + 33 = 1,121.</p>";
+
+  var emb = vocab * dim;
+  var rnnB = rnnParams(dim, u);
+  var totalB = emb + rnnB + dense;
+  document.getElementById("paramsB").innerHTML =
+    "<table><tr><th>Layer</th><th>Calculation</th><th>Params</th></tr>" +
+    "<tr><td>Embedding(" + vocab.toLocaleString() + ", " + dim + ")</td><td>" + vocab.toLocaleString() + " × " + dim + "</td><td>" + emb.toLocaleString() + "</td></tr>" +
+    "<tr><td>SimpleRNN(" + u + ")</td><td>(" + dim + "×" + u + ") + (" + u + "×" + u + ") + " + u + "</td><td>" + rnnB.toLocaleString() + "</td></tr>" +
+    "<tr><td>Dense(1, sigmoid)</td><td>" + u + "×1 + 1</td><td>" + dense.toLocaleString() + "</td></tr>" +
+    "<tr><td><b>Total</b></td><td></td><td><b>" + totalB.toLocaleString() + "</b></td></tr></table>" +
+    "<p class='small mut'>Video: 20,000 + 1,120 + 33 = 21,153.</p>";
+}
+
+function renderEmbeddingDemo() {
+  // Illustrative fixed pseudo-random rows for the 17-word demo vocabulary (dim 2).
+  var rows = [];
+  var seed = 42;
+  function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed / 2147483648) * 2 - 1; }
+  for (var i = 0; i < 17; i++) { rows.push([rnd(), rnd()]); }
+  var html = "<p>Embedding matrix E: 17 rows × 2 columns = <b>34 weights</b> (illustrative values). First 6 rows:</p><table><tr><th>Word index i</th><th>Vector e<sub>i</sub> (dim 2)</th></tr>";
+  for (var j = 0; j < 6; j++) {
+    html += "<tr><td>" + (j + 1) + "</td><td>[" + rows[j][0].toFixed(3) + ", " + rows[j][1].toFixed(3) + "]</td></tr>";
+  }
+  html += "</table><p class='small'>A 5-word review → 5 vectors → 10 numbers into the RNN. IMDB version: 10,000 × 2 = 20,000 weights.</p>";
+  document.getElementById("embOut").innerHTML = html;
+}
+
+document.getElementById("btnFit").addEventListener("click", fitTokenizer);
+document.getElementById("btnPad").addEventListener("click", renderSequences);
+document.getElementById("btnSparse").addEventListener("click", renderSparsity);
+document.getElementById("btnParams").addEventListener("click", renderParams);
+document.getElementById("btnOov").addEventListener("click", function(){
+  var t = document.getElementById("oovTest").value;
+  var seq = textToSequence(t);
+  document.getElementById("oovOut").innerHTML = "→ [" + seq.join(", ") + "] <span class='mut small'>(1 = &lt;OOV&gt;)</span>";
+});
+
+fitTokenizer();
+renderSparsity();
+renderParams();
+renderEmbeddingDemo();
+</script>
+</body>
+</html>

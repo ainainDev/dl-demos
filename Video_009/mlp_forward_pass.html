@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MLP Forward Pass Explorer · Day 9 · Deep Learning</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #0b1220; --panel2: #111c33;
+    --text: #e2e8f0; --muted: #94a3b8; --line: #334155;
+    --accent: #38bdf8; --good: #4ade80; --bad: #f43f5e; --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 24px 18px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  h2 { font-size: 1.15rem; margin: 22px 0 8px; color: var(--accent); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px; margin-bottom: 18px; }
+  .card p { margin: 6px 0; }
+  canvas { width: 100%; display: block; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; }
+  #map { height: 380px; }
+  #sig { height: 220px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+  label.slider { display: block; margin: 14px 0 4px; font-weight: 600; }
+  label.slider .val { color: var(--accent); font-family: ui-monospace, Menlo, Consolas, monospace; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=checkbox] { accent-color: var(--accent); width: 1.1rem; height: 1.1rem; vertical-align: middle; }
+  .checkrow { margin: 14px 0 4px; font-weight: 600; }
+  .checkrow span { color: var(--muted); font-weight: 400; font-size: .92rem; }
+  .btnrow { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 4px; }
+  button.act { background: var(--accent); color: #082f49; border: 0; border-radius: 8px;
+    padding: 9px 16px; font-size: 1rem; font-weight: 700; cursor: pointer; }
+  button.act.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button.act:disabled { opacity: .45; cursor: default; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .stat .k { color: var(--muted); font-size: .85rem; }
+  .stat .v { font-size: 1.2rem; font-weight: 700; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .stat .v.good { color: var(--good); } .stat .v.warn { color: var(--warn); }
+  .stat .v.acc { color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: .95rem; margin-top: 10px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; }
+  th { background: var(--panel2); color: var(--accent); }
+  td.num, th.num { text-align: right; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  code { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px;
+    padding: 1px 5px; font-size: .92em; }
+  .note { background: #0e2233; border: 1px solid #155e75; border-radius: 8px;
+    padding: 10px 14px; margin-top: 12px; }
+  .note.warnbox { background: #2b1d05; border-color: #713f12; }
+  .legend { font-size: .9rem; color: var(--muted); margin-top: 8px; }
+  .legend b { color: var(--text); }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; }
+  .foot { color: var(--muted); font-size: .88rem; margin-top: 26px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MLP Forward Pass Explorer <span>· Day 9</span></h1>
+  <p class="sub">Two sigmoid perceptrons in parallel, combined by a third perceptron — the
+  multilayer perceptron from the video, with the placement example (CGPA + IQ).</p>
+
+  <div class="card">
+    <h2 style="margin-top:0">1 · The student</h2>
+    <label class="slider">CGPA: <span class="val" id="cgpaVal">8.0</span> / 10
+      <input type="range" id="cgpa" min="0" max="10" step="0.1" value="8">
+    </label>
+    <label class="slider">IQ: <span class="val" id="iqVal">120</span>
+      <input type="range" id="iq" min="50" max="150" step="1" value="120">
+    </label>
+    <div class="checkrow">
+      <label><input type="checkbox" id="worked"> Use the video's worked values
+      <span>— p&#8321; = 0.6, p&#8322; = 0.9 (sliders above are ignored)</span></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">2 · The combination (output perceptron)</h2>
+    <p>Weight each hidden perceptron's output, add a bias, then smooth with a sigmoid:
+    <code>p = &sigma;(w&#8321; &middot; p&#8321; + w&#8322; &middot; p&#8322; + b)</code></p>
+    <label class="slider">Weight of perceptron 1 (w&#8321;): <span class="val" id="w1Val">1.0</span>
+      <input type="range" id="w1" min="0" max="10" step="0.5" value="1">
+    </label>
+    <label class="slider">Weight of perceptron 2 (w&#8322;): <span class="val" id="w2Val">1.0</span>
+      <input type="range" id="w2" min="0" max="10" step="0.5" value="1">
+    </label>
+    <label class="slider">Bias (b): <span class="val" id="bVal">0.0</span>
+      <input type="range" id="b" min="-5" max="5" step="0.5" value="0">
+    </label>
+    <div class="btnrow">
+      <button class="act" id="presetVideo">Video's weights (10, 5, 3)</button>
+      <button class="act ghost" id="presetPlain">Plain sum (1, 1, 0)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">3 · The forward pass</h2>
+    <div class="stat-grid">
+      <div class="stat"><div class="k">Perceptron 1 output (p&#8321;)</div><div class="v warn" id="p1v">–</div></div>
+      <div class="stat"><div class="k">Perceptron 2 output (p&#8322;)</div><div class="v warn" id="p2v">–</div></div>
+      <div class="stat"><div class="k">Combined sum (z)</div><div class="v acc" id="zv">–</div></div>
+      <div class="stat"><div class="k">Placement probability (p)</div><div class="v good" id="pv">–</div></div>
+    </div>
+    <table>
+      <tr><th>Step</th><th>What happens</th><th class="num">Value</th></tr>
+      <tr><td>Hidden layer</td><td>Each perceptron scores the student (sigmoid of its weighted sum)</td><td class="num" id="tHidden">–</td></tr>
+      <tr><td>Superposition</td><td>Add the two outputs, weighted: z = w&#8321;p&#8321; + w&#8322;p&#8322; + b</td><td class="num" id="tZ">–</td></tr>
+      <tr><td>Smoothing</td><td>Pass z through the sigmoid so the result is a valid probability</td><td class="num" id="tP">–</td></tr>
+      <tr><td>Verdict</td><td id="tVerdict">p &ge; 0.5 means placed</td><td class="num" id="tVerd">–</td></tr>
+    </table>
+    <div class="note" id="workedNote" style="display:none">
+      Video's worked example: p&#8321; = 0.6, p&#8322; = 0.9. The plain sum 1.5 is not a
+      probability — &sigma;(1.5) &asymp; <b>0.82</b>. With the sliders at (1, 1, 0) you
+      should see exactly that.
+    </div>
+    <div class="note warnbox">
+      The hidden-layer weights used here (p&#8321; = &sigma;(4&middot;CGPA/10 + 3&middot;IQ/150 &minus; 4.5),
+      p&#8322; = &sigma;(2&middot;CGPA/10 + 5&middot;IQ/150 &minus; 4.0)) are chosen for this explorer —
+      the video does not give them. The combination weights, the worked values
+      0.6 / 0.9 and the result 0.82 are the video's own numbers.
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">4 · The decision map</h2>
+    <p>Every (CGPA, IQ) point coloured by the MLP's placement probability. The two dashed
+    lines are the hidden perceptrons' 0.5 lines; the solid blue curve is the MLP's own
+    0.5 boundary — curved, because it is the two lines superimposed and smoothed.</p>
+    <canvas id="map" width="920" height="380"></canvas>
+    <p class="legend">
+      <span class="sw" style="background:#4ade80"></span><b>green</b> high placement probability &nbsp;
+      <span class="sw" style="background:#f43f5e"></span><b>red</b> low placement probability &nbsp;
+      <span style="color:#fbbf24">&#8212; &#8212;</span> hidden 1 &nbsp;
+      <span style="color:#c084fc">&#8212; &#8212;</span> hidden 2 &nbsp;
+      <span style="color:#38bdf8">&#8212;</span> MLP boundary (p = 0.5) &nbsp;
+      <span style="color:#fff">&#9679;</span> current student
+    </p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">5 · Smoothing: the sigmoid</h2>
+    <p>The combined sum z can be any number (even 1.5, which is not a probability).
+    The sigmoid squashes it back into 0–1. The dot is the current student's z.</p>
+    <canvas id="sig" width="920" height="220"></canvas>
+  </div>
+
+  <p class="foot">Day 9 — Multi Layer Perceptron | MLP Intuition · CampusX 100 Days of Deep Learning.
+  Next: Day 10 — Forward Propagation.</p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const sig = z => 1 / (1 + Math.exp(-z));
+
+// hidden-layer weights (explorer's own choice, labelled on the page)
+const H1 = { a: 4, b: 3, c: -4.5 };
+const H2 = { a: 2, b: 5, c: -4.0 };
+
+function forward(cgpa, iq, worked) {
+  let p1, p2;
+  if (worked) { p1 = 0.6; p2 = 0.9; }
+  else {
+    const x1 = cgpa / 10, x2 = iq / 150;
+    p1 = sig(H1.a * x1 + H1.b * x2 + H1.c);
+    p2 = sig(H2.a * x1 + H2.b * x2 + H2.c);
+  }
+  const w1 = +$('w1').value, w2 = +$('w2').value, b = +$('b').value;
+  const z = w1 * p1 + w2 * p2 + b;
+  return { p1, p2, z, p: sig(z), w1, w2, b };
+}
+
+function fmt(v, d = 3) { return v.toFixed(d); }
+
+function update() {
+  const cgpa = +$('cgpa').value, iq = +$('iq').value;
+  const worked = $('worked').checked;
+  $('cgpaVal').textContent = cgpa.toFixed(1);
+  $('iqVal').textContent = iq;
+  $('w1Val').textContent = (+$('w1').value).toFixed(1);
+  $('w2Val').textContent = (+$('w2').value).toFixed(1);
+  $('bVal').textContent = (+$('b').value).toFixed(1);
+  $('cgpa').disabled = worked; $('iq').disabled = worked;
+  $('workedNote').style.display = worked ? 'block' : 'none';
+
+  const r = forward(cgpa, iq, worked);
+  $('p1v').textContent = fmt(r.p1);
+  $('p2v').textContent = fmt(r.p2);
+  $('zv').textContent = fmt(r.z, 2);
+  $('pv').textContent = fmt(r.p) + '  (' + (r.p * 100).toFixed(0) + '%)';
+  $('tHidden').textContent = 'p\u2081 = ' + fmt(r.p1) + ',  p\u2082 = ' + fmt(r.p2);
+  $('tZ').textContent = r.w1.toFixed(1) + ' \u00d7 ' + fmt(r.p1) + ' + ' +
+    r.w2.toFixed(1) + ' \u00d7 ' + fmt(r.p2) + ' + ' + r.b.toFixed(1) + ' = ' + fmt(r.z, 2);
+  $('tP').textContent = '\u03c3(' + fmt(r.z, 2) + ') = ' + fmt(r.p);
+  const placed = r.p >= 0.5;
+  $('tVerd').textContent = placed ? 'Placed \u2713' : 'Not placed';
+  $('tVerd').style.color = placed ? '#4ade80' : '#f43f5e';
+  drawMap(cgpa, iq);
+  drawSig(r.z);
+}
+
+// ---- decision map ----
+function drawMap(cgpa, iq) {
+  const cv = $('map'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  const NX = 92, NY = 38, cw = W / NX, ch = H / NY;
+  const w1 = +$('w1').value, w2 = +$('w2').value, b = +$('b').value;
+  const grid = [];
+  for (let j = 0; j <= NY; j++) {
+    grid[j] = [];
+    for (let i = 0; i <= NX; i++) {
+      const c = i / NX * 10, q = 150 - (j / NY) * 100;
+      const p1 = sig(H1.a * c / 10 + H1.b * q / 150 + H1.c);
+      const p2 = sig(H2.a * c / 10 + H2.b * q / 150 + H2.c);
+      grid[j][i] = sig(w1 * p1 + w2 * p2 + b);
+    }
+  }
+  // heatmap cells
+  for (let j = 0; j < NY; j++) {
+    for (let i = 0; i < NX; i++) {
+      const p = grid[j][i];
+      ctx.fillStyle = p >= 0.5
+        ? 'rgba(74,222,128,' + (0.06 + 0.30 * (p - 0.5) * 2) + ')'
+        : 'rgba(244,63,94,' + (0.06 + 0.30 * (0.5 - p) * 2) + ')';
+      ctx.fillRect(i * cw, j * ch, cw + 0.5, ch + 0.5);
+    }
+  }
+  // p = 0.5 contour by marching squares
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5; ctx.beginPath();
+  const interp = (a, b) => (0.5 - a) / (b - a);
+  for (let j = 0; j < NY; j++) {
+    for (let i = 0; i < NX; i++) {
+      const a = grid[j][i] - 0.5, b2 = grid[j][i + 1] - 0.5,
+            c2 = grid[j + 1][i + 1] - 0.5, d = grid[j + 1][i] - 0.5;
+      const top = [i * cw + interp(a, b2) * cw, j * ch];
+      const right = [(i + 1) * cw, j * ch + interp(b2, c2) * ch];
+      const bot = [i * cw + interp(d, c2) * cw, (j + 1) * ch];
+      const left = [i * cw, j * ch + interp(a, d) * ch];
+      const seg = (p, q) => { ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); };
+      const idx = (a > 0 ? 8 : 0) | (b2 > 0 ? 4 : 0) | (c2 > 0 ? 2 : 0) | (d > 0 ? 1 : 0);
+      if (idx === 1 || idx === 14) seg(left, bot);
+      else if (idx === 2 || idx === 13) seg(bot, right);
+      else if (idx === 3 || idx === 12) seg(left, right);
+      else if (idx === 4 || idx === 11) seg(top, right);
+      else if (idx === 5) { seg(top, left); seg(bot, right); }
+      else if (idx === 6 || idx === 9) seg(top, bot);
+      else if (idx === 7 || idx === 8) seg(top, left);
+      else if (idx === 10) { seg(top, right); seg(left, bot); }
+    }
+  }
+  ctx.stroke();
+  // hidden lines: p1 = 0.5 -> 4x1 + 3x2 = 4.5 ; p2 = 0.5 -> 2x1 + 5x2 = 4.0
+  const line = (A, B, C, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 1.8; ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    let started = false;
+    for (let c = 0; c <= 10; c += 0.1) {
+      // A*(c/10) + B*(q/150) = C  ->  q = 150*(C - A*c/10)/B
+      const q = 150 * (C - A * c / 10) / B;
+      if (q < 50 || q > 150) continue;
+      const px = c / 10 * W, py = (150 - q) / 100 * H;
+      if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  line(4, 3, 4.5, '#fbbf24');
+  line(2, 5, 4.0, '#c084fc');
+  // axes labels
+  ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText('CGPA \u2192', W - 70, H - 8);
+  ctx.save(); ctx.translate(12, 14); ctx.fillText('IQ \u2192', 0, 0); ctx.restore();
+  // current student marker
+  const sx = cgpa / 10 * W, sy = (150 - iq) / 100 * H;
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+}
+
+// ---- sigmoid curve ----
+function drawSig(zCur) {
+  const cv = $('sig'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, padL = 44, padB = 28, padT = 14, padR = 14;
+  ctx.clearRect(0, 0, W, H);
+  const X = z => padL + (z + 6) / 12 * (W - padL - padR);
+  const Y = p => H - padB - p * (H - padB - padT);
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(padL, Y(0.5)); ctx.lineTo(W - padR, Y(0.5)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(X(0), padT); ctx.lineTo(X(0), H - padB); ctx.stroke();
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5; ctx.beginPath();
+  for (let z = -6; z <= 6; z += 0.05) {
+    const px = X(z), py = Y(sig(z));
+    if (z === -6) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  // current z marker (clamped to the plotted range)
+  const zc = Math.max(-6, Math.min(6, zCur));
+  ctx.fillStyle = '#4ade80'; ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(X(zc), Y(sig(zCur)), 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#4ade80'; ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText('\u03c3(' + zCur.toFixed(2) + ') = ' + sig(zCur).toFixed(3),
+    Math.min(X(zc) + 12, W - 170), Math.max(Y(sig(zCur)) - 12, padT + 4));
+  ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText('0.5', 8, Y(0.5) + 4);
+  ctx.fillText('z = 0', X(0) - 14, H - 8);
+  ctx.fillText('z', W - padR - 4, H - 8);
+}
+
+['cgpa', 'iq', 'w1', 'w2', 'b', 'worked'].forEach(id =>
+  $(id).addEventListener('input', update));
+$('worked').addEventListener('change', update);
+$('presetVideo').addEventListener('click', () => {
+  $('w1').value = 10; $('w2').value = 5; $('b').value = 3; update();
+});
+$('presetPlain').addEventListener('click', () => {
+  $('w1').value = 1; $('w2').value = 1; $('b').value = 0; update();
+});
+update();
+</script>
+</body>
+</html>

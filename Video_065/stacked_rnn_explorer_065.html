@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 65 — Stacked (Deep) RNN Explorer</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--line:#1e293b;--purp:#c084fc}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+  .wrap{max-width:980px;margin:0 auto;padding:24px 18px 40px}
+  h1{font-size:24px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 16px;font-size:15px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0}
+  .card h2{font-size:16px;margin:0 0 10px}
+  .row{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+  label{font-size:14px;color:var(--mut)}
+  input[type=range]{width:220px;max-width:100%}
+  input[type=number]{background:#111827;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:15px;width:104px}
+  button{background:#0ea5e9;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer}
+  button.secondary{background:#1e293b;color:var(--txt);border:1px solid var(--line)}
+  .formula{background:#020617;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;overflow-x:auto;white-space:nowrap}
+  table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:#111827;color:var(--txt)}
+  td{color:var(--txt)}
+  .mut{color:var(--mut)}
+  .note{font-size:13.5px;color:var(--mut)}
+  .warn{color:var(--warn)}
+  .bad{color:var(--bad);font-weight:bold}
+  .good{color:var(--good);font-weight:bold}
+  code{background:#020617;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:13px}
+  .gridwrap{overflow-x:auto;padding:6px 0}
+  .grid{display:inline-grid;gap:8px}
+  .cell{border-radius:10px;padding:10px 12px;text-align:center;min-width:118px;border:1.5px solid var(--acc);background:#020617}
+  .cell.l2{border-color:var(--good)}
+  .cell.l3{border-color:var(--purp)}
+  .cell.l4{border-color:var(--warn)}
+  .cell .t{font-weight:bold;font-size:14px}
+  .cell .s{font-size:12px;color:var(--mut)}
+  .axis{font-size:12px;color:var(--mut);text-align:center}
+  .chk{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--txt)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 65 — Stacked (Deep) RNN explorer</h1>
+  <p class="sub">A Deep RNN stacks recurrent layers vertically. Layer 1 reads the raw input at each timestep; every higher layer reads the layer below at the same timestep; every layer also reads its own previous-timestep state. Unfolded, it is a grid over time <i>t</i> and depth <i>l</i>: h<sub>t</sub><sup>l</sup> = tanh(W<sup>l</sup> · h<sub>t</sub><sup>l−1</sup> + U<sup>l</sup> · h<sub>t−1</sub><sup>l</sup> + b<sup>l</sup>). Stack layers, break <code>return_sequences</code>, and recount the video's 320,251 parameters.</p>
+
+  <div class="card">
+    <h2>1 · Stack the layers — watch the grid grow</h2>
+    <div class="row">
+      <label>Layers (depth L): <span id="layersVal">2</span></label>
+      <input type="range" id="layers" min="1" max="4" step="1" value="2">
+      <label>Timesteps T (words): <span id="stepsVal">3</span></label>
+      <input type="range" id="steps" min="1" max="6" step="1" value="3">
+    </div>
+    <p class="note">Video worked example: 2 layers, 3 timesteps — “cat mat rat”, one-hot [1,0,0] / [0,1,0] / [0,0,1]. Layer 1 has 3 units (feedback 3×3), layer 2 has 2 units (connection from layer 1 is 3×2, feedback 2×2). Units may differ across layers. There is no limit on depth.</p>
+    <div class="gridwrap"><div class="grid" id="grid"></div></div>
+    <div class="formula" id="gridFormula">grid: 2 layers × 3 timesteps = 6 cells</div>
+    <p class="note">Read the subscript for <b>when</b> (timestep t), the superscript for <b>which layer</b> (l). Each cell has two inputs — from below h<sub>t</sub><sup>l−1</sup> and from the left h<sub>t−1</sub><sup>l</sup> — and two outputs: up to the next layer, right to the next timestep. The final prediction ŷ = σ(W<sub>out</sub> · h<sub>T</sub><sup>L</sup> + b<sub>out</sub>) comes from the top layer at the last timestep.</p>
+  </div>
+
+  <div class="card">
+    <h2>2 · return_sequences — break it and see what happens</h2>
+    <p class="note">In Keras, <code>return_sequences</code> must be <b>True</b> for every recurrent layer except the last, so the next layer receives an output at every timestep. The last layer keeps it <b>False</b> (default) when only the final output is needed. Try switching a middle layer off:</p>
+    <div id="seqToggles"></div>
+    <div class="formula" id="seqStatus">All connections OK — every layer feeds the next at every timestep.</div>
+    <p class="note">Exception from the video: the last layer can also be True if the task needs an output at every timestep.</p>
+  </div>
+
+  <div class="card">
+    <h2>3 · Parameter calculator — reproduce the video's 320,251</h2>
+    <p class="note">Keras demo on IMDB: vocabulary 10,000, embedding dimension 32, sequences padded to length 100, 5 units per RNN layer, Dense(1, sigmoid). RNN layer parameters = input×units + units×units (feedback) + units (biases). Dense = lastUnits×1 + 1.</p>
+    <div class="row">
+      <label>Vocab: <input type="number" id="vocab" value="10000" min="10" step="100"></label>
+      <label>Embedding dim: <input type="number" id="embDim" value="32" min="1" step="1"></label>
+    </div>
+    <div id="unitsInputs" style="margin-top:10px"></div>
+    <table>
+      <tr><th>Layer</th><th>Calculation</th><th>Parameters</th></tr>
+      <tbody id="paramRows"></tbody>
+    </table>
+    <div class="formula" id="totalFormula">Total = 320,251</div>
+    <div class="row" style="margin-top:10px">
+      <button type="button" class="secondary" id="presetVideo">Preset: video numbers (10,000 · 32 · 5+5)</button>
+      <button type="button" class="secondary" id="presetWorked">Preset: worked-example sizes (input 3 · L1 3 · L2 2)</button>
+    </div>
+    <p class="note">Video check: Embedding 10,000×32 = 320,000; RNN L1: 32×5 + 5×5 + 5 = 190; RNN L2: 5×5 + 5×5 + 5 = 55; Dense: 5×1 + 1 = 6; total 320,251. Notice the Embedding dominates — the recurrent layers are tiny at 5 units — and layer 2 is cheaper because its input is only 5-dimensional, not 32-dimensional.</p>
+  </div>
+
+  <div class="card">
+    <h2>4 · One grid cell by hand: h<sub>t</sub><sup>l</sup> = tanh(W<sup>l</sup> · below + U<sup>l</sup> · left + b<sup>l</sup>)</h2>
+    <p class="note">Scalar (single-unit) illustration of the general equation. “Below” is h<sub>t</sub><sup>l−1</sup> (for layer 1, the raw input x<sub>t</sub>); “left” is h<sub>t−1</sub><sup>l</sup>, the layer's own previous-timestep state.</p>
+    <div class="row">
+      <label>below: <input type="number" id="below" value="1" step="0.1"></label>
+      <label>left: <input type="number" id="left" value="0" step="0.1"></label>
+      <label>W<sup>l</sup>: <input type="number" id="wVal" value="0.5" step="0.1"></label>
+      <label>U<sup>l</sup>: <input type="number" id="uVal" value="0.3" step="0.1"></label>
+      <label>b<sup>l</sup>: <input type="number" id="bVal" value="0" step="0.1"></label>
+    </div>
+    <div class="formula" id="cellFormula" style="margin-top:10px">h = tanh(0.500) = 0.4621</div>
+    <p class="note">Every layer has its <i>own</i> W<sup>l</sup>, U<sup>l</sup> and b<sup>l</sup>. Backpropagation through the grid has many paths (Keras handles this via its computation graph) — one reason deep RNNs train more slowly and need careful dropout, regularization, learning rate and initialization.</p>
+  </div>
+
+  <div class="card">
+    <h2>5 · Why go deep? Hierarchy + when to use it</h2>
+    <table>
+      <tr><th>Layers</th><th>What they learn (product-review sentiment)</th><th>Example</th></tr>
+      <tr><td>Lower</td><td>Word level — primitive features</td><td>“love”, “hate”, “amazing”, “terrible”</td></tr>
+      <tr><td>Middle</td><td>Sentence / phrase level</td><td>“audio is bad”</td></tr>
+      <tr><td>Upper</td><td>Overall review sentiment</td><td>“audio is bad but display is great, overall I am happy”</td></tr>
+    </table>
+    <p class="note">Data is hierarchical too: words → sentences → paragraphs. Deep RNNs also serve as building blocks for encoder–decoder models with attention (Google Translate has used them in encoder and decoder modules). Prefer a deep RNN when: (1) the problem is complex (speech recognition, machine translation); (2) you have a large dataset (small data + depth = overfitting); (3) you have enough compute; (4) a single-layer baseline is unsatisfactory. Variants: swap SimpleRNN → LSTM or GRU for a Deep LSTM / Deep GRU — preferred in practice, because simple-RNN vanishing/exploding gradients persist when stacked.</p>
+    <p class="note">Motivation from the video: on the spiral toy dataset, a 1-hidden-layer ANN with 4 units still fails after ~800 epochs; adding neurons helps a little, adding a second hidden layer helps more. Depth adds representational power — in ANNs and RNNs alike.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+function fmt(n){ return Number(n).toLocaleString("en-IN"); }
+function rnnParams(inputDim, units){ return inputDim * units + units * units + units; }
+
+var layersEl = document.getElementById("layers");
+var stepsEl = document.getElementById("steps");
+var vocabEl = document.getElementById("vocab");
+var embDimEl = document.getElementById("embDim");
+
+function getUnits(){
+  var arr = [];
+  var inputs = document.querySelectorAll(".unitsIn");
+  for (var i = 0; i < inputs.length; i++){
+    var v = parseInt(inputs[i].value, 10);
+    if (isNaN(v) || v < 1) v = 1;
+    arr.push(v);
+  }
+  return arr;
+}
+
+function renderGrid(){
+  var L = parseInt(layersEl.value, 10);
+  var T = parseInt(stepsEl.value, 10);
+  document.getElementById("layersVal").textContent = L;
+  document.getElementById("stepsVal").textContent = T;
+  var grid = document.getElementById("grid");
+  grid.style.gridTemplateColumns = "repeat(" + T + ", auto)";
+  var html = "";
+  var words = ["cat", "mat", "rat", "word 4", "word 5", "word 6"];
+  for (var l = L; l >= 1; l--){
+    for (var t = 1; t <= T; t++){
+      var cls = "cell" + (l === 2 ? " l2" : l === 3 ? " l3" : l === 4 ? " l4" : "");
+      html += '<div class="' + cls + '"><div class="t">h<sub>' + t + '</sub><sup>' + l + '</sup></div>' +
+              '<div class="s">Layer ' + l + ' · tanh</div>' +
+              '<div class="s">below + left → up + right</div></div>';
+    }
+  }
+  for (var t2 = 1; t2 <= T; t2++){
+    html += '<div class="axis">x<sub>' + t2 + '</sub> = ' + words[t2 - 1] + '</div>';
+  }
+  grid.innerHTML = html;
+  document.getElementById("gridFormula").textContent =
+    "grid: " + L + " layer" + (L > 1 ? "s" : "") + " × " + T + " timestep" + (T > 1 ? "s" : "") +
+    " = " + (L * T) + " cells  ·  ŷ = σ(·) from h_" + T + "^" + L;
+}
+
+function renderSeq(){
+  var L = parseInt(layersEl.value, 10);
+  var wrap = document.getElementById("seqToggles");
+  var prev = {};
+  var old = wrap.querySelectorAll(".seqChk");
+  for (var i = 0; i < old.length; i++){ prev[old[i].getAttribute("data-layer")] = old[i].checked; }
+  var html = "";
+  for (var l = 1; l <= L; l++){
+    var def = (l < L); // True except last
+    var chk = (prev[String(l)] !== undefined) ? prev[String(l)] : def;
+    html += '<label class="chk"><input type="checkbox" class="seqChk" data-layer="' + l + '"' + (chk ? " checked" : "") +
+            '> Layer ' + l + ' return_sequences' + (l === L ? ' <span class="mut">(last layer)</span>' : '') + '</label>';
+  }
+  wrap.innerHTML = html;
+  var boxes = wrap.querySelectorAll(".seqChk");
+  for (var j = 0; j < boxes.length; j++){ boxes[j].addEventListener("change", checkSeq); }
+  checkSeq();
+}
+
+function checkSeq(){
+  var L = parseInt(layersEl.value, 10);
+  var boxes = document.querySelectorAll(".seqChk");
+  var broken = [];
+  for (var i = 0; i < boxes.length; i++){
+    var l = parseInt(boxes[i].getAttribute("data-layer"), 10);
+    if (l < L && !boxes[i].checked){ broken.push(l); }
+  }
+  var st = document.getElementById("seqStatus");
+  if (broken.length === 0){
+    st.innerHTML = '<span class="good">✓ All connections OK</span> — every layer feeds the next at every timestep.';
+  } else {
+    st.innerHTML = '<span class="bad">✗ BROKEN:</span> layer ' + broken.join(", ") +
+      ' has return_sequences = False, so layer ' + (broken[0] + 1) +
+      ' receives no per-timestep flow. The connection between layers is broken.';
+  }
+}
+
+function renderUnits(){
+  var L = parseInt(layersEl.value, 10);
+  var wrap = document.getElementById("unitsInputs");
+  var prev = getUnits();
+  var html = '<div class="row">';
+  for (var l = 1; l <= L; l++){
+    var v = (prev[l - 1] !== undefined) ? prev[l - 1] : 5;
+    html += '<label>Layer ' + l + ' units: <input type="number" class="unitsIn" value="' + v + '" min="1" step="1"></label>';
+  }
+  html += '</div>';
+  wrap.innerHTML = html;
+  var ins = wrap.querySelectorAll(".unitsIn");
+  for (var i = 0; i < ins.length; i++){ ins[i].addEventListener("input", renderParams); }
+}
+
+function renderParams(){
+  var vocab = parseInt(vocabEl.value, 10); if (isNaN(vocab) || vocab < 1) vocab = 1;
+  var emb = parseInt(embDimEl.value, 10); if (isNaN(emb) || emb < 1) emb = 1;
+  var units = getUnits();
+  var rows = "";
+  var embP = vocab * emb;
+  var total = embP;
+  rows += "<tr><td>Embedding</td><td>" + fmt(vocab) + " × " + emb + "</td><td>" + fmt(embP) + "</td></tr>";
+  var inDim = emb;
+  for (var i = 0; i < units.length; i++){
+    var u = units[i];
+    var p = rnnParams(inDim, u);
+    total += p;
+    rows += "<tr><td>RNN layer " + (i + 1) + " (" + u + " units)</td><td>input " + inDim + "×" + u + "=" + fmt(inDim * u) +
+            " + feedback " + u + "×" + u + "=" + fmt(u * u) + " + " + u + " biases</td><td>" + fmt(p) + "</td></tr>";
+    inDim = u;
+  }
+  var denseP = inDim * 1 + 1;
+  total += denseP;
+  rows += "<tr><td>Dense output (sigmoid)</td><td>" + inDim + " × 1 + 1 bias</td><td>" + fmt(denseP) + "</td></tr>";
+  document.getElementById("paramRows").innerHTML = rows;
+  document.getElementById("totalFormula").textContent = "Total = " + fmt(total) + " parameters";
+}
+
+function renderCell(){
+  var below = parseFloat(document.getElementById("below").value); if (isNaN(below)) below = 0;
+  var left = parseFloat(document.getElementById("left").value); if (isNaN(left)) left = 0;
+  var w = parseFloat(document.getElementById("wVal").value); if (isNaN(w)) w = 0;
+  var u = parseFloat(document.getElementById("uVal").value); if (isNaN(u)) u = 0;
+  var b = parseFloat(document.getElementById("bVal").value); if (isNaN(b)) b = 0;
+  var pre = w * below + u * left + b;
+  var h = Math.tanh(pre);
+  document.getElementById("cellFormula").textContent =
+    "pre = " + w.toFixed(2) + "·" + below.toFixed(2) + " + " + u.toFixed(2) + "·" + left.toFixed(2) +
+    " + " + b.toFixed(2) + " = " + pre.toFixed(4) + "  →  h = tanh(" + pre.toFixed(4) + ") = " + h.toFixed(4);
+}
+
+function renderAll(){ renderGrid(); renderSeq(); renderUnits(); renderParams(); renderCell(); }
+
+layersEl.addEventListener("input", renderAll);
+stepsEl.addEventListener("input", renderGrid);
+vocabEl.addEventListener("input", renderParams);
+embDimEl.addEventListener("input", renderParams);
+["below", "left", "wVal", "uVal", "bVal"].forEach(function(id){
+  document.getElementById(id).addEventListener("input", renderCell);
+});
+
+document.getElementById("presetVideo").addEventListener("click", function(){
+  layersEl.value = 2; stepsEl.value = 3;
+  vocabEl.value = 10000; embDimEl.value = 32;
+  renderAll();
+  var ins = document.querySelectorAll(".unitsIn");
+  for (var i = 0; i < ins.length; i++){ ins[i].value = 5; }
+  renderParams();
+});
+document.getElementById("presetWorked").addEventListener("click", function(){
+  layersEl.value = 2; stepsEl.value = 3;
+  vocabEl.value = 3; embDimEl.value = 3;
+  renderAll();
+  var ins = document.querySelectorAll(".unitsIn");
+  if (ins.length >= 2){ ins[0].value = 3; ins[1].value = 2; }
+  renderParams();
+});
+
+renderAll();
+</script>
+</body>
+</html>

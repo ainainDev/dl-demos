@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adam Optimizer — Step Explorer (Day 38)</title>
+<style>
+  :root{
+    --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+    --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24;
+    --border:#334155; --grid:#1e293b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:18px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13.5px;margin-bottom:16px;max-width:900px;line-height:1.5}
+  .grid{display:grid;grid-template-columns:320px 1fr;gap:16px;max-width:1150px}
+  @media(max-width:820px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px}
+  .card h2{font-size:15px;margin:0 0 12px;color:var(--accent)}
+  label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+  input[type=range]{width:100%}
+  input[type=text]{width:100%;background:var(--bg);color:var(--text);
+    border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13.5px}
+  .val{color:var(--text);font-weight:600}
+  button{background:var(--accent);color:#082f49;border:none;border-radius:8px;
+    padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer;margin:8px 6px 0 0}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{border:1px solid var(--grid);padding:5px 7px;text-align:right;font-variant-numeric:tabular-nums}
+  th{background:var(--bg);color:var(--accent);text-align:center}
+  td:first-child,th:first-child{text-align:center}
+  .formula{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;
+    background:var(--bg);border:1px solid var(--grid);border-radius:8px;padding:10px;line-height:1.7}
+  .note{font-size:12px;color:var(--muted);line-height:1.55;margin-top:10px}
+  .hl{color:var(--good);font-weight:600}
+  canvas{width:100%;height:230px;display:block}
+  .legend{font-size:12px;color:var(--muted);margin-top:6px}
+  .sw{display:inline-block;width:12px;height:3px;vertical-align:middle;margin:0 4px 2px 10px}
+</style>
+</head>
+<body>
+<h1>Adam Optimizer — Step Explorer</h1>
+<div class="sub">Day 38 · CampusX Deep Learning. Adam = <b>Adaptive Moment Estimation</b>: momentum
+(first moment) + adaptive learning-rate decay (second moment) in one formula, with bias correction.
+Enter a gradient sequence, tune β₁, β₂, α, and step through the exact computation. All numbers below are
+illustrative (computed live in your browser from the formulas on the page).</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Controls</h2>
+    <label>Gradient sequence g<sub>t</sub> (comma-separated, illustrative)</label>
+    <input type="text" id="grads" value="2, 1.5, -0.5, 1, 0.8, -0.3, 0.6, 0.4, 0.2, 0.1">
+    <label>β₁ (first-moment decay) = <span class="val" id="b1v">0.90</span></label>
+    <input type="range" id="b1" min="0" max="0.99" step="0.01" value="0.9">
+    <label>β₂ (second-moment decay) = <span class="val" id="b2v">0.99</span></label>
+    <input type="range" id="b2" min="0" max="0.999" step="0.001" value="0.99">
+    <label>α (learning rate) = <span class="val" id="av">0.10</span></label>
+    <input type="range" id="alpha" min="0.001" max="0.5" step="0.001" value="0.1">
+    <label>Starting weight w₀ = <span class="val" id="w0v">1.00</span></label>
+    <input type="range" id="w0" min="-3" max="3" step="0.1" value="1">
+    <div>
+      <button id="stepBtn">Step →</button>
+      <button id="runBtn">Run all</button>
+      <button id="resetBtn" class="ghost">Reset</button>
+    </div>
+    <div class="note">At t = 1 with the defaults: m₁ = (1 − β₁)·g₁ = 0.2, but bias correction gives
+    m̂₁ = g₁ = 2 and V̂₁ = g₁² = 4 — because m₀ = V₀ = 0 would otherwise bias the estimates toward zero.</div>
+  </div>
+
+  <div>
+    <div class="card" style="margin-bottom:16px">
+      <h2>The computation (order from the video)</h2>
+      <div class="formula">
+        m<sub>t</sub> = β₁·m<sub>t−1</sub> + (1 − β₁)·g<sub>t</sub> &nbsp;&nbsp;(momentum part)<br>
+        V<sub>t</sub> = β₂·V<sub>t−1</sub> + (1 − β₂)·g<sub>t</sub>² &nbsp;&nbsp;(RMSProp part)<br>
+        m̂<sub>t</sub> = m<sub>t</sub> / (1 − β₁<sup>t</sup>), &nbsp; V̂<sub>t</sub> = V<sub>t</sub> / (1 − β₂<sup>t</sup>) &nbsp;&nbsp;(bias correction)<br>
+        w<sub>t+1</sub> = w<sub>t</sub> − α · m̂<sub>t</sub> / (√V̂<sub>t</sub> + ε), &nbsp; ε = 1e−8
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <h2>Step-by-step table</h2>
+      <div style="overflow-x:auto">
+      <table id="tbl">
+        <thead><tr><th>t</th><th>g<sub>t</sub></th><th>m<sub>t</sub></th><th>V<sub>t</sub></th>
+        <th>m̂<sub>t</sub></th><th>V̂<sub>t</sub></th><th>update α·m̂/(√V̂+ε)</th><th>w</th></tr></thead>
+        <tbody id="tbody"><tr><td colspan="8" style="text-align:center;color:var(--muted)">Press “Step →” to begin (m₀ = V₀ = 0).</td></tr></tbody>
+      </table>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Bias correction fading away: m<sub>t</sub> vs m̂<sub>t</sub></h2>
+      <canvas id="cv" width="700" height="230"></canvas>
+      <div class="legend"><span class="sw" style="background:#f43f5e"></span>m<sub>t</sub> (uncorrected)
+      <span class="sw" style="background:#4ade80"></span>m̂<sub>t</sub> (bias-corrected)
+      <span class="sw" style="background:#38bdf8"></span>w (weight)</div>
+      <div class="note">Early on, m<sub>t</sub> is pulled toward 0 by the m₀ = 0 start; the correction
+      factor 1/(1 − β₁<sup>t</sup>) starts at 10× for β₁ = 0.9 and decays toward 1 as t grows.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+var EPS = 1e-8;
+var state = null;
+
+function $(id){ return document.getElementById(id); }
+function fmt(x){ return (Math.abs(x) >= 1000 || (Math.abs(x) < 0.0001 && x !== 0)) ? x.toExponential(3) : x.toFixed(4); }
+
+function readParams(){
+  var parts = $("grads").value.split(",").map(function(s){ return parseFloat(s.trim()); })
+    .filter(function(x){ return !isNaN(x); });
+  return {
+    grads: parts.length ? parts : [1],
+    b1: parseFloat($("b1").value),
+    b2: parseFloat($("b2").value),
+    alpha: parseFloat($("alpha").value),
+    w0: parseFloat($("w0").value)
+  };
+}
+
+function reset(){
+  var p = readParams();
+  state = { t: 0, m: 0, v: 0, w: p.w0, rows: [], params: p };
+  $("tbody").innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--muted)">Press “Step →” to begin (m₀ = V₀ = 0).</td></tr>';
+  draw();
+  $("stepBtn").disabled = false;
+}
+
+function doStep(){
+  if (!state) reset();
+  var p = state.params;
+  if (state.t >= p.grads.length) { $("stepBtn").disabled = true; return; }
+  var t = state.t + 1;
+  var g = p.grads[state.t];
+  state.m = p.b1 * state.m + (1 - p.b1) * g;
+  state.v = p.b2 * state.v + (1 - p.b2) * g * g;
+  var mhat = state.m / (1 - Math.pow(p.b1, t));
+  var vhat = state.v / (1 - Math.pow(p.b2, t));
+  var upd = p.alpha * mhat / (Math.sqrt(vhat) + EPS);
+  state.w = state.w - upd;
+  state.t = t;
+  state.rows.push({ t: t, g: g, m: state.m, v: state.v, mhat: mhat, vhat: vhat, upd: upd, w: state.w });
+  render();
+  if (state.t >= p.grads.length) $("stepBtn").disabled = true;
+}
+
+function render(){
+  var html = state.rows.map(function(r){
+    return "<tr><td>" + r.t + "</td><td>" + fmt(r.g) + "</td><td>" + fmt(r.m) + "</td><td>" + fmt(r.v) +
+      "</td><td>" + fmt(r.mhat) + "</td><td>" + fmt(r.vhat) + "</td><td>" + fmt(r.upd) +
+      "</td><td>" + fmt(r.w) + "</td></tr>";
+  }).join("");
+  $("tbody").innerHTML = html;
+  draw();
+}
+
+function draw(){
+  var cv = $("cv"), ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height, pad = 34;
+  ctx.fillStyle = "#0b1220"; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  for (var i = 0; i <= 4; i++){
+    var y = pad + i * (H - 2 * pad) / 4;
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(W - pad, y); ctx.stroke();
+  }
+  if (!state || state.rows.length === 0){
+    ctx.fillStyle = "#94a3b8"; ctx.font = "13px system-ui";
+    ctx.fillText("No steps yet — press Step →", pad + 8, H / 2);
+    return;
+  }
+  var rows = state.rows, n = Math.max(rows.length, 2);
+  var vals = [];
+  rows.forEach(function(r){ vals.push(r.m, r.mhat, r.w); });
+  var lo = Math.min.apply(null, vals.concat([0])), hi = Math.max.apply(null, vals.concat([0]));
+  if (hi - lo < 1e-9) { hi = lo + 1; }
+  function X(i){ return pad + i * (W - 2 * pad) / (n - 1); }
+  function Y(v){ return H - pad - (v - lo) / (hi - lo) * (H - 2 * pad); }
+  ctx.strokeStyle = "#334155";
+  ctx.beginPath(); ctx.moveTo(pad, Y(0)); ctx.lineTo(W - pad, Y(0)); ctx.stroke();
+  function line(key, color, dash){
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash || []);
+    ctx.beginPath();
+    rows.forEach(function(r, i){ i === 0 ? ctx.moveTo(X(i), Y(r[key])) : ctx.lineTo(X(i), Y(r[key])); });
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = color;
+    rows.forEach(function(r, i){ ctx.beginPath(); ctx.arc(X(i), Y(r[key]), 3, 0, 6.2832); ctx.fill(); });
+  }
+  line("m", "#f43f5e");
+  line("mhat", "#4ade80", [6, 4]);
+  line("w", "#38bdf8");
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px system-ui";
+  ctx.fillText("t →", W - pad - 22, H - 8);
+}
+
+function syncLabels(){
+  $("b1v").textContent = parseFloat($("b1").value).toFixed(2);
+  $("b2v").textContent = parseFloat($("b2").value).toFixed(3);
+  $("av").textContent = parseFloat($("alpha").value).toFixed(3);
+  $("w0v").textContent = parseFloat($("w0").value).toFixed(2);
+}
+
+["b1", "b2", "alpha", "w0", "grads"].forEach(function(id){
+  $(id).addEventListener("input", function(){ syncLabels(); reset(); });
+});
+$("stepBtn").addEventListener("click", doStep);
+$("runBtn").addEventListener("click", function(){
+  reset();
+  var p = state.params;
+  for (var i = 0; i < p.grads.length; i++) doStep();
+});
+$("resetBtn").addEventListener("click", reset);
+syncLabels();
+reset();
+</script>
+</body>
+</html>

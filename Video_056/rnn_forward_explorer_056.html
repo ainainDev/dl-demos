@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 56 — RNN Forward Propagation Step-Through</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--line:#1e293b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+  .wrap{max-width:980px;margin:0 auto;padding:24px 18px 40px}
+  h1{font-size:24px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 16px;font-size:15px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0}
+  .card h2{font-size:16px;margin:0 0 10px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  label{font-size:14px;color:var(--mut)}
+  select{background:#111827;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:15px}
+  button{background:#0ea5e9;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer}
+  button.secondary{background:#1e293b;color:var(--txt);border:1px solid var(--line)}
+  button:disabled{opacity:.45;cursor:default}
+  .formula{background:#020617;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;overflow-x:auto;white-space:nowrap}
+  table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:#111827;color:var(--txt)}
+  td{color:var(--txt)}
+  .mut{color:var(--mut)}
+  .barwrap{background:#1e293b;border-radius:6px;height:14px;position:relative;min-width:140px}
+  .bar{position:absolute;top:0;bottom:0;border-radius:6px}
+  .zero{position:absolute;top:-2px;bottom:-2px;width:2px;background:#64748b;left:50%}
+  .pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;border:1px solid var(--line)}
+  .pos{color:var(--good);border-color:var(--good)}
+  .neg{color:var(--bad);border-color:var(--bad)}
+  .note{font-size:13.5px;color:var(--mut)}
+  .warn{color:var(--warn)}
+  code{background:#020617;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 56 — RNN forward propagation, step by step</h1>
+  <p class="sub">Build a 3-word review from the 5-word vocabulary, then step through t = 1, 2, 3. Each step computes the new hidden state from the current word plus the previous hidden state. At the last step, a sigmoid gives the sentiment score.</p>
+
+  <div class="card">
+    <h2>1 · Pick your review (3 words)</h2>
+    <div class="row">
+      <span><label for="w1">t = 1 &nbsp;</label><select id="w1"></select></span>
+      <span><label for="w2">t = 2 &nbsp;</label><select id="w2"></select></span>
+      <span><label for="w3">t = 3 &nbsp;</label><select id="w3"></select></span>
+    </div>
+    <p class="note">Vocabulary (5 words): movie · was · good · bad · not. Each word becomes a one-hot vector of length 5. Review shape: (3, 5) — 3 timesteps × 5 features.</p>
+    <div class="row" style="margin-top:10px">
+      <button id="stepBtn" type="button">Step forward ▸</button>
+      <button id="runBtn" type="button" class="secondary">Run all 3 steps</button>
+      <button id="resetBtn" type="button" class="secondary">Reset (h<sub>0</sub> = zeros)</button>
+      <span id="status" class="pill">Ready — h<sub>0</sub> = [0, 0, 0]</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2 · The maths at each step</h2>
+    <div class="formula">h<sub>t</sub> = tanh( W<sub>xh</sub> · x<sub>t</sub> + W<sub>hh</sub> · h<sub>t−1</sub> + b<sub>h</sub> ) &nbsp;&nbsp;·&nbsp;&nbsp; ŷ = σ( W<sub>hy</sub> · h<sub>3</sub> + b<sub>y</sub> )</div>
+    <p class="note">Shapes: x<sub>t</sub> is (5,), h<sub>t</sub> is (3,), W<sub>xh</sub> is (3×5), W<sub>hh</sub> is (3×3), W<sub>hy</sub> is (1×3). At t = 1 there is no previous output, so h<sub>0</sub> is a zero vector (1×3) — the calculation then has the same form at every timestep. The same weights are reused at every step (parameter sharing). Hidden activation: tanh (SimpleRNN default). Output activation: sigmoid for binary sentiment.</p>
+    <p class="note warn">⚠ Weights below are <strong>illustrative only</strong> — the video does not give trained weight values. They are fixed here just so you can watch the flow and the shapes. Do not read the sentiment score as a trained prediction.</p>
+    <div id="weights"></div>
+  </div>
+
+  <div class="card">
+    <h2>3 · Step-through</h2>
+    <div id="steps"><p class="mut">Press “Step forward” to compute h<sub>1</sub>.</p></div>
+  </div>
+
+  <div class="card">
+    <h2>4 · Final sentiment (after t = 3)</h2>
+    <div id="final"><p class="mut">Finish all 3 steps to see ŷ = σ(W<sub>hy</sub> · h<sub>3</sub> + b<sub>y</sub>).</p></div>
+    <p class="note">Demo display only: scores at or above 0.5 are shown on the positive side, below 0.5 on the negative side. With illustrative weights this is just a way to read the number — a real model learns its weights from data.</p>
+  </div>
+
+  <p class="note">Architecture reminder: 5 input nodes → 3 hidden units (tanh, with feedback) → 1 output node (sigmoid). Total trainable parameters in the video example: 31, confirmed by hand calculation and by Keras <code>model.summary()</code>. A simple RNN holds roughly the previous 10 timesteps of information.</p>
+</div>
+
+<script>
+"use strict";
+var VOCAB = ["movie", "was", "good", "bad", "not"];
+// Illustrative weights ONLY (not trained, not from the video).
+// Wxh: 3 hidden units x 5 inputs. Row 1 leans on good/bad/not so the flow is easy to see.
+var Wxh = [
+  [ 0.10,  0.05,  1.20, -1.20, -0.60],
+  [ 0.40, -0.20,  0.30,  0.20,  0.10],
+  [-0.30,  0.50, -0.10,  0.10,  0.40]
+];
+var Whh = [
+  [ 0.30,  0.10,  0.00],
+  [ 0.00,  0.25,  0.10],
+  [ 0.10,  0.00,  0.20]
+];
+var bh = [0.00, 0.05, -0.05];
+var Why = [1.50, 0.20, -0.10];
+var by = 0.00;
+
+function tanh(x) { return Math.tanh(x); }
+function sigmoid(x) { return 1 / (1 + Math.exp(-x)); }
+function oneHot(idx) {
+  var v = [0, 0, 0, 0, 0];
+  v[idx] = 1;
+  return v;
+}
+function matVec(M, v) {
+  var out = [];
+  for (var i = 0; i < M.length; i++) {
+    var s = 0;
+    for (var j = 0; j < v.length; j++) { s += M[i][j] * v[j]; }
+    out.push(s);
+  }
+  return out;
+}
+function rnnStep(xt, hPrev) {
+  var a = matVec(Wxh, xt);
+  var b = matVec(Whh, hPrev);
+  var pre = [];
+  var h = [];
+  for (var i = 0; i < 3; i++) {
+    pre.push(a[i] + b[i] + bh[i]);
+    h.push(tanh(pre[i]));
+  }
+  return { a: a, b: b, pre: pre, h: h };
+}
+function fmt(v) {
+  return "[" + v.map(function (n) { return n.toFixed(3); }).join(", ") + "]";
+}
+function barHTML(val) {
+  // val in [-1, 1] for hidden states; draw from centre
+  var pct = Math.abs(val) * 50;
+  var left = val >= 0 ? 50 : 50 - pct;
+  var color = val >= 0 ? "#4ade80" : "#f43f5e";
+  return '<div class="barwrap"><div class="zero"></div><div class="bar" style="left:' + left + '%;width:' + pct + '%;background:' + color + '"></div></div>';
+}
+
+var step = 0;
+var hPrev = [0, 0, 0];
+var history = [];
+
+function selectedWords() {
+  return [
+    document.getElementById("w1").selectedIndex,
+    document.getElementById("w2").selectedIndex,
+    document.getElementById("w3").selectedIndex
+  ];
+}
+function renderWeights() {
+  var html = '<table><tr><th>Weight (illustrative)</th><th>Value</th></tr>';
+  html += '<tr><td>W<sub>xh</sub> (3×5) rows = hidden units, cols = [movie, was, good, bad, not]</td><td>' +
+    Wxh.map(function (r) { return fmt(r); }).join("<br>") + '</td></tr>';
+  html += '<tr><td>W<sub>hh</sub> (3×3) recurrent</td><td>' +
+    Whh.map(function (r) { return fmt(r); }).join("<br>") + '</td></tr>';
+  html += '<tr><td>b<sub>h</sub> (3,)</td><td>' + fmt(bh) + '</td></tr>';
+  html += '<tr><td>W<sub>hy</sub> (1×3), b<sub>y</sub></td><td>' + fmt(Why) + ', &nbsp;' + by.toFixed(3) + '</td></tr>';
+  html += '</table>';
+  document.getElementById("weights").innerHTML = html;
+}
+function renderSteps() {
+  if (history.length === 0) {
+    document.getElementById("steps").innerHTML = '<p class="mut">Press “Step forward” to compute h<sub>1</sub>.</p>';
+    return;
+  }
+  var html = '<table><tr><th>t</th><th>Word x<sub>t</sub> (one-hot, length 5)</th><th>h<sub>t−1</sub> in</th><th>Pre-activation</th><th>h<sub>t</sub> = tanh(·) out</th></tr>';
+  for (var i = 0; i < history.length; i++) {
+    var s = history[i];
+    html += '<tr><td>' + (i + 1) + '</td>';
+    html += '<td><strong>' + VOCAB[s.wordIdx] + '</strong><br>' + fmt(s.xt) + '</td>';
+    html += '<td>' + fmt(s.hPrev) + (i === 0 ? '<br><span class="mut">(h<sub>0</sub> zeros)</span>' : '') + '</td>';
+    html += '<td>' + fmt(s.pre) + '</td>';
+    html += '<td>' + fmt(s.h) + '<br>' + s.h.map(function (v) { return barHTML(v); }).join("") + '</td></tr>';
+  }
+  html += '</table>';
+  document.getElementById("steps").innerHTML = html;
+}
+function renderFinal() {
+  if (step < 3) {
+    document.getElementById("final").innerHTML = '<p class="mut">Finish all 3 steps to see ŷ = σ(W<sub>hy</sub> · h<sub>3</sub> + b<sub>y</sub>).</p>';
+    return;
+  }
+  var h3 = history[2].h;
+  var logit = Why[0] * h3[0] + Why[1] * h3[1] + Why[2] * h3[2] + by;
+  var y = sigmoid(logit);
+  var side = y >= 0.5 ? "positive side" : "negative side";
+  var cls = y >= 0.5 ? "pos" : "neg";
+  var html = '<p>h<sub>3</sub> = ' + fmt(h3) + '</p>';
+  html += '<p>Logit = W<sub>hy</sub> · h<sub>3</sub> + b<sub>y</sub> = <strong>' + logit.toFixed(4) + '</strong> &nbsp;→&nbsp; ŷ = σ(logit) = <strong>' + y.toFixed(4) + '</strong> &nbsp;<span class="pill ' + cls + '">' + side + ' (demo display)</span></p>';
+  html += '<div class="barwrap" style="min-width:260px"><div class="bar" style="left:0%;width:' + (y * 100) + '%;background:#38bdf8"></div></div>';
+  html += '<p class="note">Try changing the last word to “good” vs “bad”, or put “not” before “good”, and watch how h<sub>3</sub> — and therefore ŷ — moves. That carry-over is the memory effect: h<sub>3</sub> contains traces of every earlier step.</p>';
+  document.getElementById("final").innerHTML = html;
+}
+function updateStatus() {
+  var el = document.getElementById("status");
+  var btn = document.getElementById("stepBtn");
+  if (step === 0) { el.innerHTML = 'Ready — h<sub>0</sub> = [0, 0, 0]'; btn.disabled = false; }
+  else if (step < 3) { el.innerHTML = 'Computed h<sub>' + step + '</sub> — next is t = ' + (step + 1); btn.disabled = false; }
+  else { el.innerHTML = 'Done — h<sub>3</sub> computed, ŷ shown below'; btn.disabled = true; }
+}
+function doStep() {
+  if (step >= 3) { return; }
+  var words = selectedWords();
+  var idx = words[step];
+  var xt = oneHot(idx);
+  var res = rnnStep(xt, hPrev);
+  history.push({ wordIdx: idx, xt: xt, hPrev: hPrev.slice(), pre: res.pre, h: res.h });
+  hPrev = res.h;
+  step += 1;
+  renderSteps();
+  renderFinal();
+  updateStatus();
+}
+function resetAll() {
+  step = 0;
+  hPrev = [0, 0, 0];
+  history = [];
+  renderSteps();
+  renderFinal();
+  updateStatus();
+}
+function init() {
+  ["w1", "w2", "w3"].forEach(function (id) {
+    var sel = document.getElementById(id);
+    VOCAB.forEach(function (w) {
+      var opt = document.createElement("option");
+      opt.value = w;
+      opt.textContent = w;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener("change", resetAll);
+  });
+  document.getElementById("w1").selectedIndex = 0; // movie
+  document.getElementById("w2").selectedIndex = 1; // was
+  document.getElementById("w3").selectedIndex = 2; // good
+  document.getElementById("stepBtn").addEventListener("click", doStep);
+  document.getElementById("runBtn").addEventListener("click", function () {
+    while (step < 3) { doStep(); }
+  });
+  document.getElementById("resetBtn").addEventListener("click", resetAll);
+  renderWeights();
+  resetAll();
+}
+document.addEventListener("DOMContentLoaded", init);
+</script>
+</body>
+</html>

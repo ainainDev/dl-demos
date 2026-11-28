@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 64 — GRU Step Calculator</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--line:#1e293b;--purp:#c084fc}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+  .wrap{max-width:980px;margin:0 auto;padding:24px 18px 40px}
+  h1{font-size:24px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 16px;font-size:15px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0}
+  .card h2{font-size:16px;margin:0 0 10px}
+  .row{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+  label{font-size:14px;color:var(--mut)}
+  input[type=range]{width:220px;max-width:100%}
+  input[type=number]{background:#111827;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:15px;width:92px}
+  button{background:#0ea5e9;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer}
+  button.secondary{background:#1e293b;color:var(--txt);border:1px solid var(--line)}
+  .formula{background:#020617;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px;overflow-x:auto;white-space:nowrap}
+  table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:#111827;color:var(--txt)}
+  td{color:var(--txt)}
+  .mut{color:var(--mut)}
+  .note{font-size:13.5px;color:var(--mut)}
+  .warn{color:var(--warn)}
+  code{background:#020617;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:13px}
+  .big{font-size:18px;font-weight:bold}
+  .vecrow{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0}
+  .dimlabel{min-width:150px;font-size:14px}
+  .barwrap{background:#1e293b;border-radius:6px;height:14px;position:relative;min-width:140px;flex:1}
+  .bar{position:absolute;top:0;bottom:0;border-radius:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Day 64 — GRU step calculator: two gates, one memory</h1>
+  <p class="sub">One GRU timestep: given the past memory h<sub>t−1</sub> and the current input x<sub>t</sub>, compute h<sub>t</sub>. The reset gate r<sub>t</sub> decides how much of each memory dimension survives into the candidate h̃<sub>t</sub>; the update gate z<sub>t</sub> balances past memory against candidate: h<sub>t</sub> = (1 − z<sub>t</sub>) ⊙ h<sub>t−1</sub> + z<sub>t</sub> ⊙ h̃<sub>t</sub>. All vectors except x<sub>t</sub> share one dimension — 4 here, as in the video's worked example.</p>
+
+  <div class="card">
+    <h2>1 · Past memory h<sub>t−1</sub> and current input x<sub>t</sub></h2>
+    <div class="vecrow">
+      <span class="dimlabel">h<sub>t−1</sub> (4-dim):</span>
+      <input type="number" class="hprev" step="0.05" min="-1" max="1" value="0.6">
+      <input type="number" class="hprev" step="0.05" min="-1" max="1" value="0.6">
+      <input type="number" class="hprev" step="0.05" min="-1" max="1" value="0.7">
+      <input type="number" class="hprev" step="0.05" min="-1" max="1" value="0.2">
+    </div>
+    <div class="vecrow">
+      <span class="dimlabel">x<sub>t</sub> (3-dim, shown):</span>
+      <input type="number" class="xt" step="1" min="0" max="1" value="1">
+      <input type="number" class="xt" step="1" min="0" max="1" value="0">
+      <input type="number" class="xt" step="1" min="0" max="1" value="0">
+      <span class="note">one-hot over {cat, mat, rat} — x<sub>t</sub> may have a different dimension</span>
+    </div>
+    <p class="note">Worked-example sizes from the video: h<sub>t−1</sub> ∈ ℝ<sup>4</sup>, x<sub>t</sub> ∈ ℝ<sup>3</sup>, so [h<sub>t−1</sub>, x<sub>t</sub>] ∈ ℝ<sup>7</sup>; each layer has 4 nodes, each W ∈ ℝ<sup>7×4</sup> (28 weights), each b ∈ ℝ<sup>4</sup>. In a trained GRU the gates and candidate come from learned layers: r<sub>t</sub> = σ(W<sub>r</sub>·[h<sub>t−1</sub>, x<sub>t</sub>] + b<sub>r</sub>), h̃<sub>t</sub> = tanh(W<sub>c</sub>·[r<sub>t</sub>⊙h<sub>t−1</sub>, x<sub>t</sub>] + b<sub>c</sub>), z<sub>t</sub> = σ(W<sub>z</sub>·[h<sub>t−1</sub>, x<sub>t</sub>] + b<sub>z</sub>). Here you set r<sub>t</sub>, h̃<sub>t</sub> and z<sub>t</sub> directly so you can see what each gate does.</p>
+    <div class="row" style="margin-top:10px">
+      <button type="button" class="secondary" id="presetVikram">Preset: King Vikram (video numbers)</button>
+      <button type="button" class="secondary" id="presetPointwise">Preset: pointwise [a,b,c] ⊙ [d,e,f]</button>
+      <button type="button" class="secondary" id="presetZ0">z<sub>t</sub> = 0 (keep past)</button>
+      <button type="button" class="secondary" id="presetZ1">z<sub>t</sub> = 1 (take candidate)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Reset gate r<sub>t</sub> — which memory dimensions survive?</h2>
+    <p class="note">r<sub>t</sub> ∈ (0, 1) per dimension (sigmoid): 0 = closed, 1 = fully open. The modulated memory r<sub>t</sub> ⊙ h<sub>t−1</sub> is the past memory after resetting irrelevant parts given the current input.</p>
+    <div id="rSliders"></div>
+    <div class="formula" id="modFormula">r_t ⊙ h_{t-1} = [0.48, 0.12, 0.07, 0.18]</div>
+    <p class="note">Video check: with h<sub>t−1</sub> = [0.6, 0.6, 0.7, 0.2] and r<sub>t</sub> = [0.8, 0.2, 0.1, 0.9] the products are 0.8·0.6 = 0.48, 0.2·0.6 = 0.12, 0.1·0.7 = 0.07, 0.9·0.2 = 0.18. (The board in the video shows ≈ [0.48, 0.12, 0.07, 0.09]; the first three entries match this arithmetic exactly.)</p>
+  </div>
+
+  <div class="card">
+    <h2>3 · Candidate h̃<sub>t</sub> and update gate z<sub>t</sub></h2>
+    <div class="vecrow">
+      <span class="dimlabel">h̃<sub>t</sub> candidate (−1..1):</span>
+      <input type="number" class="cand" step="0.05" min="-1" max="1" value="0.7">
+      <input type="number" class="cand" step="0.05" min="-1" max="1" value="0.4">
+      <input type="number" class="cand" step="0.05" min="-1" max="1" value="0.5">
+      <input type="number" class="cand" step="0.05" min="-1" max="1" value="0.3">
+    </div>
+    <p class="note">The candidate is what the memory would look like if the current input dominated — a proposal, never used directly. In the story example: power a little higher, conflict a little lower, tragedy a little lower, revenge a little higher.</p>
+    <div id="zSliders"></div>
+    <p class="note">z<sub>t</sub> ∈ (0, 1): high z<sub>t</sub> trusts the candidate (important input, e.g. a plot twist); low z<sub>t</sub> trusts the past memory (unimportant input, e.g. a song in a Bollywood movie). The network learns this balance during training.</p>
+  </div>
+
+  <div class="card">
+    <h2>4 · Result: h<sub>t</sub> = (1 − z<sub>t</sub>) ⊙ h<sub>t−1</sub> + z<sub>t</sub> ⊙ h̃<sub>t</sub></h2>
+    <div class="formula" id="finalFormula">h_t = [0.65, 0.50, 0.60, 0.25]</div>
+    <table>
+      <tr><th>Dimension</th><th>h<sub>t−1</sub> (past)</th><th>r<sub>t</sub></th><th>r<sub>t</sub>⊙h<sub>t−1</sub></th><th>h̃<sub>t</sub> (candidate)</th><th>z<sub>t</sub></th><th>h<sub>t</sub> (new)</th></tr>
+      <tbody id="resultRows"></tbody>
+    </table>
+    <p class="note" id="resultNote"></p>
+  </div>
+
+  <div class="card">
+    <h2>5 · Pointwise operations (from the video)</h2>
+    <p class="note">Pink circles in the diagram are pointwise (element-wise) operations. With h<sub>t−1</sub> = [a, b, c] and r<sub>t</sub> = [d, e, f]: multiplication gives [ad, be, cf]; addition gives [a+d, b+e, c+f]. Check with numbers:</p>
+    <div class="vecrow">
+      <span class="dimlabel">[a, b, c]:</span>
+      <input type="number" class="pwA" step="1" value="1">
+      <input type="number" class="pwA" step="1" value="2">
+      <input type="number" class="pwA" step="1" value="3">
+    </div>
+    <div class="vecrow">
+      <span class="dimlabel">[d, e, f]:</span>
+      <input type="number" class="pwB" step="1" value="4">
+      <input type="number" class="pwB" step="1" value="5">
+      <input type="number" class="pwB" step="1" value="6">
+    </div>
+    <div class="formula" id="pwFormula">[1, 2, 3] ⊙ [4, 5, 6] = [4, 10, 18] &nbsp;·&nbsp; [1, 2, 3] + [4, 5, 6] = [5, 7, 9]</div>
+    <p class="note">Symbolic check: [a, b, c] ⊙ [d, e, f] = [ad, be, cf] and [a, b, c] + [d, e, f] = [a+d, b+e, c+f] — each output entry uses only the matching pair of inputs. That is exactly how r<sub>t</sub> ⊙ h<sub>t−1</sub> and the final balance above are computed.</p>
+  </div>
+
+  <div class="card">
+    <h2>6 · LSTM vs GRU parameter count</h2>
+    <p class="note">For input size d and hidden size h: LSTM = 4 × (h(d + h) + h), GRU = 3 × (h(d + h) + h) — the factor is the number of weight matrices. At the worked-example sizes d = 3, h = 4: h(d+h)+h = 32, so LSTM = 128 and GRU = 96.</p>
+    <div class="row">
+      <span><label for="dNum">input size d: </label><input id="dNum" type="number" min="1" max="64" step="1" value="3"></span>
+      <span><label for="hNum">hidden size h: </label><input id="hNum" type="number" min="1" max="128" step="1" value="4"></span>
+    </div>
+    <div class="formula" id="paramFormula" style="margin-top:10px">d = 3, h = 4 → base = 32 · LSTM = 128 · GRU = 96</div>
+    <p class="note">LSTM: 3 gates (input, forget, output), cell state + hidden state. GRU: 2 gates (reset, update), hidden state only — one state carries both long- and short-term context. Try GRU first for simplicity; try LSTM if you need better results. The choice is empirical.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+function fmt(x){ return (Math.round(x*10000)/10000).toFixed(2); }
+function fmtVec(v){ return "[" + v.map(fmt).join(", ") + "]"; }
+function readVec(cls){
+  var els = document.querySelectorAll("." + cls);
+  var out = [];
+  for (var i = 0; i < els.length; i++) { var n = parseFloat(els[i].value); out.push(isNaN(n) ? 0 : n); }
+  return out;
+}
+function setVec(cls, vals){
+  var els = document.querySelectorAll("." + cls);
+  for (var i = 0; i < els.length && i < vals.length; i++) { els[i].value = vals[i]; }
+}
+var DIMS = ["power*", "conflict*", "tragedy*", "revenge*"];
+function buildSliders(containerId, prefix, defaults){
+  var c = document.getElementById(containerId);
+  c.innerHTML = "";
+  for (var i = 0; i < 4; i++) {
+    var row = document.createElement("div");
+    row.className = "vecrow";
+    var lab = document.createElement("span");
+    lab.className = "dimlabel";
+    lab.textContent = prefix + " dim " + (i+1) + " (" + DIMS[i] + "):";
+    var rng = document.createElement("input");
+    rng.type = "range"; rng.min = "0"; rng.max = "1"; rng.step = "0.01"; rng.value = defaults[i];
+    rng.className = prefix === "r" ? "rGate" : "zGate";
+    var num = document.createElement("input");
+    num.type = "number"; num.min = "0"; num.max = "1"; num.step = "0.01"; num.value = defaults[i];
+    num.className = prefix === "r" ? "rGateNum" : "zGateNum";
+    (function(rngEl, numEl){
+      rngEl.addEventListener("input", function(){ numEl.value = rngEl.value; update(); });
+      numEl.addEventListener("input", function(){ rngEl.value = numEl.value; update(); });
+    })(rng, num);
+    row.appendChild(lab); row.appendChild(rng); row.appendChild(num);
+    c.appendChild(row);
+  }
+}
+function setGates(rngCls, numCls, vals){
+  var rngs = document.querySelectorAll("." + rngCls);
+  var nums = document.querySelectorAll("." + numCls);
+  for (var i = 0; i < 4; i++) { rngs[i].value = vals[i]; nums[i].value = vals[i]; }
+}
+function update(){
+  var hPrev = readVec("hprev");
+  var cand = readVec("cand");
+  var r = readVec("rGateNum");
+  var z = readVec("zGateNum");
+  var mod = [], ht = [];
+  for (var i = 0; i < 4; i++) {
+    mod.push(r[i] * hPrev[i]);
+    ht.push((1 - z[i]) * hPrev[i] + z[i] * cand[i]);
+  }
+  document.getElementById("modFormula").textContent = "r_t ⊙ h_{t-1} = " + fmtVec(mod);
+  document.getElementById("finalFormula").textContent = "h_t = " + fmtVec(ht) + "   = (1 - z_t) ⊙ " + fmtVec(hPrev) + " + z_t ⊙ " + fmtVec(cand);
+  var tbody = document.getElementById("resultRows");
+  tbody.innerHTML = "";
+  for (var j = 0; j < 4; j++) {
+    var tr = document.createElement("tr");
+    var cells = [DIMS[j], fmt(hPrev[j]), fmt(r[j]), fmt(mod[j]), fmt(cand[j]), fmt(z[j]), fmt(ht[j])];
+    for (var k = 0; k < cells.length; k++) {
+      var td = document.createElement("td");
+      td.textContent = cells[k];
+      if (k === 6) { td.style.fontWeight = "bold"; td.style.color = "#38bdf8"; }
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  var note = document.getElementById("resultNote");
+  var allZ0 = z.every(function(v){ return v === 0; });
+  var allZ1 = z.every(function(v){ return v === 1; });
+  if (allZ0) { note.textContent = "z_t = 0 everywhere: the past memory survives unchanged — h_t equals h_{t-1}. The current input is treated as unimportant."; }
+  else if (allZ1) { note.textContent = "z_t = 1 everywhere: the candidate takes over completely — h_t equals h̃_t. The current input is treated as fully important."; }
+  else { note.textContent = "Each dimension of h_t is a weighted mix: (1 − z) of the past memory plus z of the candidate. Drag z toward 0 to keep the past, toward 1 to trust the new input. * Power/conflict/tragedy/revenge are the instructor's illustrative labels — in reality you cannot know what each number represents."; }
+  // pointwise
+  var A = readVec("pwA"), B = readVec("pwB");
+  var mul = [], add = [];
+  for (var m = 0; m < 3; m++) { mul.push(A[m] * B[m]); add.push(A[m] + B[m]); }
+  document.getElementById("pwFormula").textContent =
+    "[" + A.join(", ") + "] ⊙ [" + B.join(", ") + "] = [" + mul.join(", ") + "]  ·  [" + A.join(", ") + "] + [" + B.join(", ") + "] = [" + add.join(", ") + "]";
+  // params
+  var d = parseInt(document.getElementById("dNum").value, 10) || 3;
+  var h = parseInt(document.getElementById("hNum").value, 10) || 4;
+  var base = h * (d + h) + h;
+  document.getElementById("paramFormula").textContent =
+    "d = " + d + ", h = " + h + " → base = h(d+h)+h = " + base + " · LSTM = 4 × " + base + " = " + (4*base) + " · GRU = 3 × " + base + " = " + (3*base);
+}
+buildSliders("rSliders", "r", [0.8, 0.2, 0.1, 0.9]);
+buildSliders("zSliders", "z", [0.5, 0.5, 0.5, 0.5]);
+document.querySelectorAll(".hprev,.cand,.pwA,.pwB").forEach(function(el){ el.addEventListener("input", update); });
+document.getElementById("dNum").addEventListener("input", update);
+document.getElementById("hNum").addEventListener("input", update);
+document.getElementById("presetVikram").addEventListener("click", function(){
+  setVec("hprev", [0.6, 0.6, 0.7, 0.2]);
+  setVec("cand", [0.7, 0.4, 0.5, 0.3]);
+  setGates("rGate", "rGateNum", [0.8, 0.2, 0.1, 0.9]);
+  setGates("zGate", "zGateNum", [0.5, 0.5, 0.5, 0.5]);
+  update();
+});
+document.getElementById("presetPointwise").addEventListener("click", function(){
+  setVec("pwA", [1, 2, 3]);
+  setVec("pwB", [4, 5, 6]);
+  update();
+});
+document.getElementById("presetZ0").addEventListener("click", function(){
+  setGates("zGate", "zGateNum", [0, 0, 0, 0]);
+  update();
+});
+document.getElementById("presetZ1").addEventListener("click", function(){
+  setGates("zGate", "zGateNum", [1, 1, 1, 1]);
+  update();
+});
+update();
+</script>
+</body>
+</html>

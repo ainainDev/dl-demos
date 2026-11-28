@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 21 — Improvement Techniques Explorer</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --line:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:14px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .symptoms { display:flex; flex-wrap:wrap; gap:8px; }
+  .symptoms button { background:#1e293b; color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:9px 13px; cursor:pointer; font-size:14px; }
+  .symptoms button.active { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:700; }
+  .symptoms button:hover { border-color:var(--accent); }
+  h2 { font-size:17px; margin:0 0 8px; }
+  .problem { color:var(--muted); line-height:1.6; margin:0 0 12px; }
+  .tech { background:#111c33; border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .tech b { color:var(--accent); }
+  .tech span { color:var(--muted); }
+  .controls { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:flex-end; }
+  .ctl label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  .ctl output { color:var(--accent); font-weight:700; }
+  input[type=range] { width:170px; accent-color:var(--accent); }
+  .verdict { margin-top:12px; padding:10px 12px; border-radius:8px; border:1px solid var(--line);
+    background:#111c33; line-height:1.6; font-size:14px; }
+  .verdict.good { border-color:var(--good); }
+  .verdict.bad { border-color:var(--bad); }
+  .verdict.warn { border-color:var(--warn); }
+  .note { font-size:13px; color:var(--muted); line-height:1.6; }
+  .note b { color:var(--text); }
+  code { background:#1e293b; padding:1px 5px; border-radius:4px; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>How to Improve a Neural Network — Techniques Explorer</h1>
+  <p class="sub">Day 21 · CampusX 100 Days of Deep Learning · Two levers: tune the 7 hyperparameters, fix the 4 problems. Basic accuracy is easy — the skill is 90% → 92%.</p>
+
+  <div class="card">
+    <h2>1 · Pick your symptom</h2>
+    <div class="symptoms" id="symptomBar">
+      <button data-s="gradients" class="active">Gradients vanish / explode</button>
+      <button data-s="data">Not enough data</button>
+      <button data-s="slow">Training is too slow</button>
+      <button data-s="overfit">Overfitting</button>
+      <button data-s="arch">How many layers / neurons?</button>
+      <button data-s="batch">Which batch size?</button>
+      <button data-s="stop">When to stop training?</button>
+    </div>
+    <div style="margin-top:14px" id="detail"></div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Architecture playground (video rules only)</h2>
+    <div class="controls">
+      <div class="ctl"><label>Hidden layers <output id="layersOut">3</output></label>
+        <input type="range" id="layers" min="1" max="6" step="1" value="3">
+      </div>
+      <div class="ctl"><label>Neurons per hidden layer <output id="neuronsOut">64</output></label>
+        <input type="range" id="neurons" min="1" max="512" step="1" value="64">
+      </div>
+      <div class="ctl"><label>Batch size <output id="batchOut">32</output></label>
+        <input type="range" id="batch" min="8" max="1024" step="8" value="32">
+      </div>
+    </div>
+    <div class="verdict" id="verdict"></div>
+    <p class="note" style="margin:12px 0 0">Rules from the video: deeper (several layers, fewer neurons each) beats one layer with 512 neurons,
+      because of representation learning — lines and edges → shapes → complex patterns like faces.
+      Pyramid sizes (64 → 32 → 16) and equal sizes (64 → 64 → 64) perform about the same.
+      Never create a bottleneck: a single-neuron layer discards features that can never be recovered.
+      Start with plenty of neurons; reduce only if overfitting appears. Add layers until overfitting starts, then stop.</p>
+  </div>
+
+  <div class="card">
+    <p class="note" style="margin:0">Every technique above gets a full detailed video in the next 10–15 videos.
+      Next up (Day 22): <b>Early Stopping</b> — set epochs high (500, 1000) and let training halt itself when performance stops improving.
+      In Keras: <code>EarlyStopping(monitor='val_loss', patience=5)</code> passed via <code>callbacks</code> to <code>model.fit(..., epochs=1000)</code>.</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- Cheat sheet: every claim below comes from the Day 21 notes only ----
+const CASES = {
+  gradients: {
+    title: "Problem 1 — Vanishing and exploding gradients",
+    problem: "During backpropagation the gradients shrink as they travel to the early layers, so the updates become meaningless and training stalls.",
+    techs: [
+      ["Proper weight initialisation", "Instead of the 0.1 weights and 0 biases used so far, which experiments show are not the best."],
+      ["Change the activation function", "ReLU is a famous option. The activation-function choice is studied with this problem."],
+      ["Batch normalisation", "A recent technique named as one of the four fixes."],
+      ["Gradient clipping", "Used specifically for exploding gradients."]
+    ]
+  },
+  data: {
+    title: "Problem 2 — Insufficient data",
+    problem: "Deep learning is data-hungry, far more so than machine learning, and a network cannot perform well without enough data.",
+    techs: [
+      ["Transfer learning", "Reuse a model built by someone else for a related problem. Early layers learn primitive features (lines, shapes), so keep them and retrain only the later layers — e.g. human face detection adapted to monkey face detection."]
+    ]
+  },
+  slow: {
+    title: "Problem 3 — Slow training",
+    problem: "Training takes too long. Tricks exist to make training faster, which also improves the results. Learning rate and optimizer are studied in this context (optimizers section).",
+    techs: [
+      ["Different optimizers", "Adam was used earlier; many others exist."],
+      ["Learning rate schedulers", "Change the learning rate as the epochs progress."],
+      ["Large batch + LR warmup", "Start with a very small learning rate and increase it as epochs progress — large-batch training becomes both fast and accurate. Try this first; fall back to a small batch if it does not work."]
+    ]
+  },
+  overfit: {
+    title: "Problem 4 — Overfitting",
+    problem: "A deep network can have millions of parameters, and with that many parameters the tendency to overfit is always present.",
+    techs: [
+      ["Regularisation (L1 / L2)", "As in machine learning."],
+      ["Dropout", "A technique named for overfitting."],
+      ["Reduce size if needed", "Start with more neurons than you think you need, and reduce them only if overfitting appears. Add hidden layers until overfitting starts, then stop there."]
+    ]
+  },
+  arch: {
+    title: "Hyperparameters — hidden layers and neurons per layer",
+    problem: "The input layer is fixed by the data (e.g. CGPA + IQ = 2 neurons) and the output layer by the problem (1 neuron for regression or binary classification, one per class for multi-class). Hidden layers have no hard-and-fast rule — experience and experimentation decide.",
+    techs: [
+      ["Go deeper, not wider", "Several layers with fewer neurons each beat one layer with 512 neurons, because of representation learning: early layers learn lines and edges, middle layers shapes, later layers complex patterns like faces."],
+      ["Pyramid or equal — both work", "Decreasing sizes (64 → 32 → 16) and equal sizes (64 → 64 → 64) perform about the same."],
+      ["Never bottleneck", "A single neuron between two larger layers discards features that can never be recovered later."]
+    ]
+  },
+  batch: {
+    title: "Hyperparameter — batch size",
+    problem: "Batch gradient descent updates once per full pass, SGD after every row, mini-batch after each batch. Two schools: small batch (8 or 32) for better results, or very large batch (up to 1024).",
+    techs: [
+      ["Small batch (8 or 32)", "Generally generalises better — results on unseen data are better — but trains slower."],
+      ["Large batch (up to 1024)", "Trains faster, but generally generalises worse."],
+      ["Warmup fix", "Vary the learning rate: start very small and increase it as epochs progress. Recommendation: try large batch with warmup first (speed + accuracy); fall back to small batch if it does not work."]
+    ]
+  },
+  stop: {
+    title: "Hyperparameter — number of epochs",
+    problem: "The simplest hyperparameter: set it as high as you like (500, 1000) and let early stopping decide when to stop.",
+    techs: [
+      ["Early stopping", "Training keeps watching performance; when there has been no improvement for several epochs it stops automatically. Implemented through callbacks in Keras — covered in detail in the next video (Day 22)."],
+      ["Keras sketch", "EarlyStopping(monitor='val_loss', patience=5) with model.fit(..., epochs=1000, callbacks=[early_stop])."]
+    ]
+  }
+};
+
+const $ = id => document.getElementById(id);
+let current = "gradients";
+
+function renderDetail() {
+  const c = CASES[current];
+  let html = "<h2>" + c.title + "</h2><p class='problem'>" + c.problem + "</p>";
+  c.techs.forEach(t => {
+    html += "<div class='tech'><b>" + t[0] + "</b> — <span>" + t[1] + "</span></div>";
+  });
+  $("detail").innerHTML = html;
+}
+
+document.querySelectorAll("#symptomBar button").forEach(b =>
+  b.addEventListener("click", () => {
+    current = b.dataset.s;
+    document.querySelectorAll("#symptomBar button").forEach(x =>
+      x.classList.toggle("active", x.dataset.s === current));
+    renderDetail();
+  }));
+
+// ---- Architecture playground: applies only the video's stated rules ----
+function renderVerdict() {
+  const layers = parseInt($("layers").value, 10);
+  const neurons = parseInt($("neurons").value, 10);
+  const batch = parseInt($("batch").value, 10);
+  $("layersOut").textContent = layers;
+  $("neuronsOut").textContent = neurons;
+  $("batchOut").textContent = batch;
+
+  const v = $("verdict");
+  let msgs = [], cls = "good";
+
+  if (neurons === 1 && layers > 1) {
+    cls = "bad";
+    msgs.push("<b>Bottleneck!</b> A single-neuron hidden layer discards features that can never be recovered later. Keep enough neurons in every layer.");
+  }
+  if (layers === 1 && neurons >= 512) {
+    if (cls !== "bad") cls = "warn";
+    msgs.push("<b>Wide, not deep.</b> One layer with 512 neurons loses to several layers with fewer neurons each — representation learning needs depth (lines → shapes → faces).");
+  } else if (layers >= 2 && neurons > 1) {
+    msgs.push("<b>Deep shape.</b> Several layers with fewer neurons each is the video's preferred direction. Pyramid (64 → 32 → 16) and equal (64 → 64 → 64) sizes perform about the same.");
+  }
+  if (batch <= 32) {
+    msgs.push("<b>Small batch (" + batch + ").</b> Generally generalises better, trains slower.");
+  } else if (batch >= 256) {
+    msgs.push("<b>Large batch (" + batch + ").</b> Trains faster, generally generalises worse — pair it with learning-rate warmup (start small, increase) to get speed + accuracy.");
+  } else {
+    msgs.push("<b>Mid batch (" + batch + ").</b> Between the video's two schools (8/32 vs up to 1024) — if it does not work, try large + warmup first, then fall back to small.");
+  }
+  msgs.push("Depth rule: keep adding layers until overfitting starts, then stop there. Set epochs high (500–1000) and let early stopping halt training.");
+  v.className = "verdict " + cls;
+  v.innerHTML = msgs.join("<br>");
+}
+
+["layers", "neurons", "batch"].forEach(id =>
+  $(id).addEventListener("input", renderVerdict));
+
+renderDetail();
+renderVerdict();
+</script>
+</body>
+</html>

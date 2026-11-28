@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 25 — Dropout Rate Explorer</title>
+<style>
+  :root { --bg:#0f172a; --panel:#0b1220; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --good:#4ade80; --bad:#f43f5e; --warn:#fbbf24; --line:#334155; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:20px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 18px; font-size:14px; }
+  .wrap { max-width:1020px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px 26px; align-items:flex-end; }
+  .ctl label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+  .ctl output { color:var(--accent); font-weight:700; }
+  input[type=range] { width:260px; accent-color:var(--accent); }
+  .presets { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .presets button { background:#1e293b; color:var(--text); border:1px dashed var(--line);
+    border-radius:8px; padding:7px 12px; cursor:pointer; font-size:13px; }
+  .presets button:hover { border-color:var(--accent); color:var(--accent); }
+  .presets button.active { background:var(--accent); color:#082f49; border-color:var(--accent); font-weight:700; }
+  .plots { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:760px) { .plots { grid-template-columns:1fr; } }
+  .plot h3 { margin:0 0 8px; font-size:15px; }
+  canvas { width:100%; display:block; border-radius:8px; background:#0b1220; border:1px solid var(--line); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
+  .stat { background:#111c33; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:19px; font-weight:700; margin-top:2px; }
+  .stat .s { font-size:12px; color:var(--muted); margin-top:2px; line-height:1.5; }
+  .verdict { border-radius:8px; padding:11px 13px; font-size:14.5px; line-height:1.55; margin-bottom:16px; }
+  .verdict.over { background:#2a0a12; border:1px solid var(--bad); }
+  .verdict.good { background:#052e16; border:1px solid var(--good); }
+  .verdict.mid  { background:#2a1e05; border:1px solid var(--warn); }
+  .verdict.under{ background:#2a1e05; border:1px solid var(--warn); }
+  .legend { font-size:13px; color:var(--muted); margin-top:10px; line-height:1.7; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  .note { font-size:13px; color:var(--muted); line-height:1.65; }
+  .note b { color:var(--text); }
+  code { color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Dropout Rate Explorer — one knob, two demos</h1>
+  <p class="sub">Day 25 · CampusX 100 Days of Deep Learning · Same network as the video (2 hidden layers × 128 ReLU, Adam lr 0.002, 500 epochs). Drag the dropout rate <i>p</i> and watch both fits change.</p>
+
+  <div class="card">
+    <div class="controls">
+      <div class="ctl"><label>Dropout rate p <output id="pOut">0.00</output></label>
+        <input type="range" id="prate" min="0" max="0.7" step="0.05" value="0">
+      </div>
+      <div class="ctl"><label>Neurons switched off per epoch</label>
+        <div style="font-size:15px"><span id="offPct">0%</span> of each hidden layer</div>
+      </div>
+    </div>
+    <div class="presets" id="presets">
+      <button data-p="0" class="active">p = 0 · no dropout (video baseline)</button>
+      <button data-p="0.2">p = 0.2 · fixes regression</button>
+      <button data-p="0.5">p = 0.5 · fixes classification</button>
+      <button data-p="0.7">p = 0.7 · too smooth</button>
+    </div>
+  </div>
+
+  <div class="verdict over" id="verdict"></div>
+
+  <div class="plots">
+    <div class="card plot">
+      <h3>Regression — fitted curve</h3>
+      <canvas id="regCanvas" width="470" height="340"></canvas>
+      <div class="legend">
+        <span class="dot" style="background:#e2e8f0"></span>Training points&nbsp;&nbsp;
+        <span class="dot" style="background:#f43f5e"></span>Test points&nbsp;&nbsp;
+        <span class="dot" style="background:#38bdf8"></span>Fitted curve
+      </div>
+    </div>
+    <div class="card plot">
+      <h3>Classification — decision boundary</h3>
+      <canvas id="clsCanvas" width="470" height="340"></canvas>
+      <div class="legend">
+        <span class="dot" style="background:#38bdf8"></span>Blue class&nbsp;&nbsp;
+        <span class="dot" style="background:#fbbf24"></span>Orange class&nbsp;&nbsp;
+        <span class="dot" style="background:transparent;border:2px solid #f43f5e"></span>Stray points
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><div class="k">Regression — train / test loss</div><div class="v" id="regLoss">0.03 / 0.20</div><div class="s" id="regLossSub">Video baseline (p = 0): test loss far above train loss = overfitting.</div></div>
+      <div class="stat"><div class="k">Classification — loss</div><div class="v" id="clsLoss">≈ 3.5</div><div class="s" id="clsLossSub">Video baseline (p = 0).</div></div>
+      <div class="stat"><div class="k">Classification — train / val accuracy</div><div class="v" id="clsAcc">≈ 92% / ≈ 74%</div><div class="s" id="clsAccSub">Video baseline (p = 0): validation stuck near 74%.</div></div>
+      <div class="stat"><div class="k">Active neurons per hidden layer</div><div class="v" id="activeN">128 of 128</div><div class="s">128 × (1 − p) — the rest are switched off each epoch.</div></div>
+    </div>
+  </div>
+
+  <div class="card note">
+    <b>How to read this demo.</b> The four preset buttons are the exact rates the video trains with. At <b>p = 0</b> both models overfit: the regression curve twists through the training points and the classification boundary carves pockets around the circled stray points. At <b>p = 0.2</b> the regression fit is fixed (smooth curve, smaller train–test gap) but the classification boundary is still jagged — the video needed <b>p = 0.5</b> there. At <b>p = 0.7</b> the fit is too smooth and underfitting begins. The video's useful range is roughly <b>0.2 to 0.5</b>.<br><br>
+    <b>Honesty note:</b> points and curves here are a schematic of the behaviour the video describes. Numbers at the anchor rates (regression 0.03 / 0.20 at p = 0; classification loss 3.5 → 1.25 → 1.2 and 92% / 74% at p = 0) are the video's. Between anchors the demo interpolates so the motion is smooth — treat in-between readouts as illustrative, not measured. For regression dropout the video reports direction only (train loss rises slightly, test loss falls), so the demo shows the gap narrowing rather than inventing exact losses. Try the video's homework: set p = 0.5 and compare the regression curve with p = 0.2.
+  </div>
+</div>
+
+<script>
+/* ==PURE-LOGIC-START== (no DOM access in this block; unit-tested with node) */
+
+// Video anchors (notes_025): regression baseline losses at p=0.
+var REG_BASE = { train: 0.03, test: 0.20 };
+// Classification loss anchors: p=0 -> 3.5, p=0.2 -> 1.25, p=0.5 -> 1.2.
+var CLS_LOSS_ANCHORS = [[0, 3.5], [0.2, 1.25], [0.5, 1.2], [0.7, 1.2]];
+// Curve wiggliness (1 = fully wiggly baseline, 0 = smooth) by rate.
+var WIGGLE_ANCHORS = [[0, 1.0], [0.2, 0.30], [0.5, 0.06], [0.7, 0.02]];
+// Boundary jaggedness for classification (video: 0.2 still jagged, 0.5 smooth).
+var JAGGED_ANCHORS = [[0, 1.0], [0.2, 0.62], [0.5, 0.0], [0.7, 0.0]];
+// Slope shrink at high p: p=0.7 is "too smooth, underfitting begins".
+var SLOPE_ANCHORS = [[0, 1.0], [0.5, 1.0], [0.7, 0.55]];
+
+function interp(anchors, p) {
+  if (p <= anchors[0][0]) return anchors[0][1];
+  for (var i = 1; i < anchors.length; i++) {
+    if (p <= anchors[i][0]) {
+      var p0 = anchors[i - 1][0], v0 = anchors[i - 1][1];
+      var p1 = anchors[i][0], v1 = anchors[i][1];
+      return v0 + (v1 - v0) * (p - p0) / (p1 - p0);
+    }
+  }
+  return anchors[anchors.length - 1][1];
+}
+
+function classLoss(p) { return interp(CLS_LOSS_ANCHORS, p); }
+function wiggleAmp(p) { return interp(WIGGLE_ANCHORS, p); }
+function jaggedAmp(p) { return interp(JAGGED_ANCHORS, p); }
+function slopeFactor(p) { return interp(SLOPE_ANCHORS, p); }
+
+// Neurons still active in a 128-neuron hidden layer at dropout rate p.
+function activeNeurons(p) { return 128 * (1 - p); }
+
+// Verdict text follows the video's rate sweep: 0 overfits, 0.2 smoother,
+// 0.5 smoother still, 0.7 too smooth (underfitting); useful range 0.2-0.5.
+function verdictFor(p) {
+  if (p < 0.1) return { cls: "over", text: "<b>p = " + p.toFixed(2) + " — overfitting.</b> No (or almost no) dropout: the regression curve hugs the training points (train loss ≈ 0.03 vs test loss ≈ 0.20) and the classification boundary is jagged with pockets around stray points (train ≈ 92% vs validation ≈ 74%). The video's tip: if you see overfitting, increase p." };
+  if (p < 0.35) return { cls: "mid", text: "<b>p = " + p.toFixed(2) + " — smoother.</b> At p = 0.2 the video's regression fit is fixed: train loss rises slightly, test loss falls, the gap shrinks and the curve is smooth. But the classification boundary at 0.2 is still jagged (loss ≈ 1.25) — this problem needs a higher rate." };
+  if (p <= 0.6) return { cls: "good", text: "<b>p = " + p.toFixed(2) + " — the sweet spot.</b> At p = 0.5 the classification boundary turns smooth with no pockets, loss falls to ≈ 1.2 and validation accuracy rises noticeably. The video puts the useful range at roughly 0.2 to 0.5 (0.5 is also the common choice for convolutional networks)." };
+  return { cls: "under", text: "<b>p = " + p.toFixed(2) + " — too smooth.</b> At p = 0.7 the video shows underfitting beginning: so many neurons are off each epoch that the fit can no longer follow the real pattern (watch the regression curve flatten). The video's tip: if you see underfitting, decrease p. Going above 0.5 rarely helps." };
+}
+/* ==PURE-LOGIC-END== */
+
+// ---------- schematic data (seeded so the picture is stable) ----------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    var t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+var rand = mulberry32(25);
+function gauss() { return (rand() + rand() + rand() - 1.5) / 1.5; } // approx N(0, ~0.47)
+
+// Regression points: roughly linear relationship, as in the video.
+var regTrain = [], regTest = [];
+for (var i = 0; i < 30; i++) { var x = 0.3 + rand() * 9.4; regTrain.push([x, 0.75 * x + 1 + gauss() * 1.1]); }
+for (var j = 0; j < 16; j++) { var x2 = 0.3 + rand() * 9.4; regTest.push([x2, 0.75 * x2 + 1 + gauss() * 1.1]); }
+regTrain.sort(function (a, b) { return a[0] - b[0]; });
+
+// Classification points: two roughly separable blobs + stray points.
+function lineY(x) { return 0.8 * x + 1.2; }
+var bluePts = [], orangePts = [];
+while (bluePts.length < 34) {
+  var bx = 3 + gauss() * 2.2, by = 2 + gauss() * 2.2;
+  if (by < lineY(bx) && bx > 0.3 && bx < 9.7 && by > 0.3 && by < 9.7) bluePts.push([bx, by]);
+}
+while (orangePts.length < 34) {
+  var ox = 7 + gauss() * 2.2, oy = 8 + gauss() * 2.2;
+  if (oy > lineY(ox) && ox > 0.3 && ox < 9.7 && oy > 0.3 && oy < 9.7) orangePts.push([ox, oy]);
+}
+var strayOrange = [[3.1, 2.7], [4.4, 3.4]]; // orange points inside the blue region
+var strayBlue = [[6.9, 7.5]];               // blue point inside the orange region
+
+// ---------- drawing ----------
+var W = 470, H = 340, PAD = 34;
+function sx(x) { return PAD + (x / 10) * (W - PAD - 12); }
+function sy(y) { return H - PAD - (y / 10.5) * (H - PAD - 14); }
+function grid(ctx) {
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  for (var g = 0; g <= 10; g += 2) {
+    ctx.beginPath(); ctx.moveTo(sx(g), sy(0)); ctx.lineTo(sx(g), sy(10.5)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx(0), sy(g)); ctx.lineTo(sx(10), sy(g)); ctx.stroke();
+  }
+  ctx.strokeStyle = "#334155"; ctx.strokeRect(sx(0), sy(10.5), sx(10) - sx(0), sy(0) - sy(10.5));
+}
+function dot(ctx, x, y, color, r) {
+  ctx.fillStyle = color; ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(sx(x), sy(y), r, 0, 7); ctx.fill(); ctx.stroke();
+}
+
+function regCurveY(x, p) {
+  var trend = 0.75 * x + 1;
+  var mid = 0.75 * 5 + 1;
+  var base = mid + (trend - mid) * slopeFactor(p); // flattens at p=0.7 (underfit)
+  var w = 0;
+  for (var k = 0; k < regTrain.length; k++) {
+    var dx = x - regTrain[k][0];
+    w += (regTrain[k][1] - (0.75 * regTrain[k][0] + 1)) * Math.exp(-(dx * dx) / (2 * 0.42 * 0.42));
+  }
+  return base + w * 0.55 * wiggleAmp(p);
+}
+
+function drawReg(p) {
+  var ctx = document.getElementById("regCanvas").getContext("2d");
+  ctx.clearRect(0, 0, W, H); grid(ctx);
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.6; ctx.beginPath();
+  for (var x = 0.2; x <= 9.8; x += 0.08) {
+    var px = sx(x), py = sy(regCurveY(x, p));
+    if (x === 0.2) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  regTrain.forEach(function (pt) { dot(ctx, pt[0], pt[1], "#e2e8f0", 4); });
+  regTest.forEach(function (pt) { dot(ctx, pt[0], pt[1], "#f43f5e", 4.6); });
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px system-ui";
+  ctx.fillText("Input (x)", W / 2 - 24, H - 8);
+}
+
+function boundaryY(x, p) {
+  var j = jaggedAmp(p);
+  var y = lineY(x) + j * (0.55 * Math.sin(1.7 * x) + 0.3 * Math.sin(3.1 * x - 0.4));
+  strayOrange.forEach(function (s) { y -= j * 1.5 * Math.exp(-Math.pow(x - s[0], 2) / 0.45); });
+  strayBlue.forEach(function (s) { y += j * 1.5 * Math.exp(-Math.pow(x - s[0], 2) / 0.45); });
+  return y;
+}
+
+function drawCls(p) {
+  var ctx = document.getElementById("clsCanvas").getContext("2d");
+  ctx.clearRect(0, 0, W, H);
+  // region fills
+  ctx.beginPath(); ctx.moveTo(sx(0), sy(10.5));
+  for (var x = 0; x <= 10; x += 0.1) ctx.lineTo(sx(x), sy(Math.min(10.5, Math.max(0, boundaryY(x, p)))));
+  ctx.lineTo(sx(10), sy(10.5)); ctx.closePath();
+  ctx.fillStyle = "rgba(251,191,36,0.15)"; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(sx(0), sy(0));
+  for (var x2 = 0; x2 <= 10; x2 += 0.1) ctx.lineTo(sx(x2), sy(Math.min(10.5, Math.max(0, boundaryY(x2, p)))));
+  ctx.lineTo(sx(10), sy(0)); ctx.closePath();
+  ctx.fillStyle = "rgba(56,189,248,0.15)"; ctx.fill();
+  grid(ctx);
+  ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 2.4; ctx.beginPath();
+  for (var x3 = 0; x3 <= 10; x3 += 0.08) {
+    var px = sx(x3), py = sy(Math.min(10.5, Math.max(0, boundaryY(x3, p))));
+    if (x3 === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  bluePts.forEach(function (pt) { dot(ctx, pt[0], pt[1], "#38bdf8", 3.8); });
+  orangePts.forEach(function (pt) { dot(ctx, pt[0], pt[1], "#fbbf24", 3.8); });
+  strayOrange.forEach(function (pt) { dot(ctx, pt[0], pt[1], "#fbbf24", 3.8); });
+  strayBlue.forEach(function (pt) { dot(ctx, pt[0], pt[1], "#38bdf8", 3.8); });
+  ctx.strokeStyle = "#f43f5e"; ctx.lineWidth = 2;
+  strayOrange.concat(strayBlue).forEach(function (pt) {
+    ctx.beginPath(); ctx.arc(sx(pt[0]), sy(pt[1]), 8, 0, 7); ctx.stroke();
+  });
+  ctx.fillStyle = "#94a3b8"; ctx.font = "11px system-ui";
+  ctx.fillText("Feature 1", W / 2 - 26, H - 8);
+}
+
+// ---------- wiring ----------
+var slider = document.getElementById("prate");
+function render() {
+  var p = parseFloat(slider.value);
+  document.getElementById("pOut").textContent = p.toFixed(2);
+  document.getElementById("offPct").textContent = Math.round(p * 100) + "%";
+  var v = verdictFor(p);
+  var vEl = document.getElementById("verdict");
+  vEl.className = "verdict " + v.cls; vEl.innerHTML = v.text;
+  drawReg(p); drawCls(p);
+  // regression losses: video gives exact numbers only at p=0; afterwards direction only.
+  if (p < 0.025) {
+    document.getElementById("regLoss").textContent = REG_BASE.train.toFixed(2) + " / " + REG_BASE.test.toFixed(2);
+    document.getElementById("regLossSub").textContent = "Video baseline (p = 0): test loss far above train loss = overfitting.";
+  } else {
+    document.getElementById("regLoss").textContent = "gap shrinks";
+    document.getElementById("regLossSub").textContent = "Video (dropout on): train loss rises slightly, test loss falls — exact values not reported, so none are invented here.";
+  }
+  var cl = classLoss(p);
+  var anchored = (p === 0 || Math.abs(p - 0.2) < 1e-9 || Math.abs(p - 0.5) < 1e-9);
+  document.getElementById("clsLoss").textContent = "≈ " + cl.toFixed(2).replace(/0$/, "");
+  document.getElementById("clsLossSub").textContent = anchored
+    ? "Video anchor at p = " + p.toFixed(1) + "."
+    : "Interpolated between the video's anchors (3.5 at p = 0, 1.25 at 0.2, 1.2 at 0.5) — illustrative.";
+  if (p < 0.025) {
+    document.getElementById("clsAcc").textContent = "≈ 92% / ≈ 74%";
+    document.getElementById("clsAccSub").textContent = "Video baseline (p = 0): validation stuck near 74%.";
+  } else if (p < 0.35) {
+    document.getElementById("clsAcc").textContent = "still overfitting";
+    document.getElementById("clsAccSub").textContent = "Video at p = 0.2: boundary still jagged, model still chases stray points.";
+  } else if (p <= 0.6) {
+    document.getElementById("clsAcc").textContent = "val accuracy rises";
+    document.getElementById("clsAccSub").textContent = "Video at p = 0.5: validation accuracy rises noticeably (exact figure not reported).";
+  } else {
+    document.getElementById("clsAcc").textContent = "underfitting risk";
+    document.getElementById("clsAccSub").textContent = "Video at p = 0.7: fit too smooth, underfitting begins.";
+  }
+  document.getElementById("activeN").textContent = "≈ " + Math.round(activeNeurons(p)) + " of 128";
+  document.querySelectorAll("#presets button").forEach(function (b) {
+    b.classList.toggle("active", Math.abs(parseFloat(b.dataset.p) - p) < 1e-9);
+  });
+}
+slider.addEventListener("input", render);
+document.querySelectorAll("#presets button").forEach(function (b) {
+  b.addEventListener("click", function () { slider.value = b.dataset.p; render(); });
+});
+render();
+</script>
+</body>
+</html>

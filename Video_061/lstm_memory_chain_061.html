@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LSTM Memory Chain Explorer — Day 61</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:22px;margin:0 0 6px}
+  .sub{color:#94a3b8;font-size:14px;margin-bottom:14px;line-height:1.5}
+  .card{background:#0b1220;border:1px solid #334155;border-radius:12px;padding:14px;margin-bottom:12px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
+  button:hover{border-color:#38bdf8}
+  button.primary{background:#0c4a6e;border-color:#38bdf8}
+  button.good{background:#052e16;border-color:#4ade80}
+  button.bad{background:#2a1215;border-color:#f43f5e}
+  button.warn{background:#2a2410;border-color:#fbbf24}
+  select{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:8px;font-size:14px}
+  .barwrap{margin:10px 0}
+  .barlabel{display:flex;justify-content:space-between;font-size:13px;color:#cbd5e1;margin-bottom:4px}
+  .bar{height:18px;background:#1e293b;border:1px solid #334155;border-radius:6px;overflow:hidden}
+  .fill{height:100%;transition:width .3s}
+  .fill.rnn{background:#f43f5e}
+  .fill.lstm{background:#fbbf24}
+  .fill.h{background:#38bdf8}
+  .steps{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .step{padding:6px 10px;border-radius:999px;border:1px solid #475569;background:#1e293b;font-size:12px;color:#cbd5e1}
+  .step.active{border-color:#38bdf8;color:#fff;background:#0c4a6e}
+  .step.done{border-color:#4ade80;color:#4ade80}
+  .factbox{font-size:15px;line-height:1.6}
+  .verdict{font-size:15px;font-weight:600;margin-top:8px}
+  .ok{color:#4ade80}.no{color:#f43f5e}.mid{color:#fbbf24}
+  .note{font-size:12px;color:#94a3b8;line-height:1.6}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:700px){.grid{grid-template-columns:1fr}}
+  code{background:#1e293b;padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>LSTM Memory Chain Explorer — Day 61: The What?</h1>
+  <div class="sub">An RNN carries only one state (<code>h</code>) forward, so early facts fade as newer inputs overwrite them. An LSTM adds a second path — the cell state (<code>C</code>) — where facts survive to the end unless the <b>forget gate</b> removes them; the <b>input gate</b> adds new facts and the <b>output gate</b> answers from what is kept. Step through a sequence and control Keep / Remove / Add yourself. <i>Decay numbers below are illustrative, not from the video.</i></div>
+
+  <div class="card">
+    <div class="row">
+      <label>Scenario:
+        <select id="scenario">
+          <option value="maha">Maharashtra → Marathi (long sentence)</option>
+          <option value="vikram">Vikram story (hero keep / remove / add)</option>
+          <option value="pronoun">Pronoun: Ankit → Nitish</option>
+        </select>
+      </label>
+      <button id="reset" class="primary">Reset</button>
+      <button id="prev">← Prev step</button>
+      <button id="next" class="primary">Next step →</button>
+      <span id="stepLabel" style="color:#94a3b8;font-size:14px"></span>
+    </div>
+    <div class="steps" id="steps"></div>
+    <div class="factbox" id="factbox" style="margin-top:12px"></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3 style="margin:0 0 8px;color:#f43f5e">RNN — single state h</h3>
+      <div class="barwrap">
+        <div class="barlabel"><span id="rnnFactLabel">Early fact strength in h</span><span id="rnnPct">100%</span></div>
+        <div class="bar"><div class="fill rnn" id="rnnBar" style="width:100%"></div></div>
+      </div>
+      <div class="note">Every new input overwrites the same variable. Strength = decay<sup>steps since fact</sup> (illustrative decay 0.75/step). Short-term dominates; old facts are forgotten.</div>
+      <div class="verdict" id="rnnVerdict"></div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 8px;color:#fbbf24">LSTM — h (short-term) + C (long-term)</h3>
+      <div class="barwrap">
+        <div class="barlabel"><span>Short-term h (latest input)</span><span id="hPct">100%</span></div>
+        <div class="bar"><div class="fill h" id="hBar" style="width:100%"></div></div>
+      </div>
+      <div class="barwrap">
+        <div class="barlabel"><span id="lstmFactLabel">Long-term fact in cell state C</span><span id="lstmPct">100%</span></div>
+        <div class="bar"><div class="fill lstm" id="lstmBar" style="width:100%"></div></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnKeep" class="good">Keep (do nothing)</button>
+        <button id="btnRemove" class="bad">Forget gate: Remove</button>
+        <button id="btnAdd" class="warn">Input gate: Add / replace</button>
+      </div>
+      <div class="note" style="margin-top:8px">Cell state stays at 100% while kept — no matter how long the chain — until you remove it. Add replaces the kept fact with the current step's fact.</div>
+      <div class="verdict" id="lstmVerdict"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 6px">At the end of the sequence</h3>
+    <div id="finalBox" class="factbox"></div>
+    <div class="note" style="margin-top:6px">Inputs each timestep: <code>C<sub>t-1</sub></code>, <code>h<sub>t-1</sub></code>, <code>x<sub>t</sub></code> → outputs: <code>C<sub>t</sub></code>, <code>h<sub>t</sub></code>. Conceptually: C<sub>t</sub> = (what the forget gate keeps of C<sub>t-1</sub>) + (what the input gate adds). Full gate maths is Day 62.</div>
+  </div>
+</div>
+
+<script>
+"use strict";
+var DECAY = 0.75; // illustrative only
+
+var SCENARIOS = {
+  maha: {
+    question: "Blank: \u201clanguage spoken there is ___\u201d \u2014 correct answer: Marathi (depends on \u201cMaharashtra\u201d at step 1).",
+    steps: [
+      {text:"Maharashtra", fact:"Maharashtra", note:"Step 1: the topic. Lift it onto the long-term chain (C) \u2014 it will be needed at the very end."},
+      {text:"is a beautiful state,", fact:null, note:"New input arrives. RNN h now mixes old + new; LSTM h updates, C keeps \u201cMaharashtra\u201d."},
+      {text:"it has 25 cities,", fact:null, note:"More intervening facts. RNN memory of step 1 fades further."},
+      {text:"beautiful vegetation and forests,", fact:null, note:"Still more distance between the topic and the blank."},
+      {text:"... Mumbai ...", fact:null, note:"Near the end. In the RNN, short-term context has dominated for many steps."},
+      {text:"language spoken there is ___", fact:null, note:"The blank. Can each architecture still use \u201cMaharashtra\u201d?"}
+    ],
+    answerFact: "Maharashtra",
+    answerText: "Marathi"
+  },
+  vikram: {
+    question: "Question at the end: was the story good or bad? You answer from the long-term context you maintained (who is the hero now?).",
+    steps: [
+      {text:"A thousand years ago, Pratapgarh \u2014 King Vikram (powerful, kind)", fact:"Vikram (hero)", note:"Keep: era + place + hero all matter for the long term."},
+      {text:"XAS attacks; Vikram fights bravely \u2014 and dies", fact:null, note:"Forget gate: remove Vikram from C \u2014 he is not the hero any more. (Try Remove here.)"},
+      {text:"Vikram Junior becomes king (1.5\u00d7 his father's qualities)", fact:"Vikram Junior (hero)", note:"Input gate: add Vikram Junior as the new hero. (Try Add here.)"},
+      {text:"At 20 he attacks XAS \u2014 and dies too", fact:null, note:"Forget gate again: remove Vikram Junior."},
+      {text:"Vikram Super Junior (smart, out-of-the-box thinker)", fact:"Vikram Super Junior (hero)", note:"Input gate: add the new hero."},
+      {text:"At 15 he kills XAS \u2014 revenge complete. Good or bad?", fact:null, note:"Output gate: answer from C \u2014 the hero who survived is still in C if you kept him."}
+    ],
+    answerFact: "Vikram Super Junior (hero)",
+    answerText: "Good \u2014 revenge complete (hero in C)"
+  },
+  pronoun: {
+    question: "Choose the right pronoun at the end. It depends on who is currently in long-term memory.",
+    steps: [
+      {text:"Ankit is a great girl", fact:"Ankit / girl", note:"Keep \u201cAnkit\u201d and \u201cgirl\u201d in C \u2014 the pronoun depends on them."},
+      {text:"(several sentences pass...)", fact:null, note:"Distance grows. RNN h fades; LSTM C still holds Ankit/girl."},
+      {text:"Nitish is a YouTuber", fact:"Nitish", note:"Forget gate removes Ankit/girl; input gate adds Nitish. (Try Remove then Add, or Add to replace.)"},
+      {text:"he has made several videos on data science \u2014 pronoun?", fact:null, note:"With Nitish in C, the correct pronoun is \u201che\u201d."}
+    ],
+    answerFact: "Nitish",
+    answerText: "\u201che\u201d"
+  }
+};
+
+var state = {key:"maha", idx:0, cFact:null, cSince:0, rnnFactIdx:0};
+
+function sc(){ return SCENARIOS[state.key]; }
+function clamp01(v){ return Math.max(0, Math.min(1, v)); }
+function rnnStrength(){
+  // strength of the FIRST fact (step 0) in single-state h: decays each step after it
+  return Math.pow(DECAY, state.idx);
+}
+function render(){
+  var s = sc();
+  var step = s.steps[state.idx];
+  document.getElementById("stepLabel").textContent = "Step " + (state.idx+1) + " of " + s.steps.length;
+  // steps chips
+  var stepsEl = document.getElementById("steps");
+  stepsEl.innerHTML = "";
+  s.steps.forEach(function(st, i){
+    var d = document.createElement("span");
+    d.className = "step" + (i===state.idx ? " active" : (i<state.idx ? " done" : ""));
+    d.textContent = (i+1) + ". " + st.text;
+    stepsEl.appendChild(d);
+  });
+  document.getElementById("factbox").innerHTML =
+    "<b>Current input x<sub>t</sub>:</b> \u201c" + step.text + "\u201d<br>" +
+    "<span style=\"color:#cbd5e1\">" + step.note + "</span><br>" +
+    "<span style=\"color:#94a3b8\">Cell state C currently holds: <b style=\"color:#fbbf24\">" + (state.cFact || "(empty)") + "</b></span>";
+  // RNN
+  var rs = rnnStrength();
+  document.getElementById("rnnBar").style.width = (rs*100).toFixed(1) + "%";
+  document.getElementById("rnnPct").textContent = Math.round(rs*100) + "%";
+  document.getElementById("rnnFactLabel").textContent = "Step-1 fact (\u201c" + s.steps[0].text + "\u201d) in h";
+  var rv = document.getElementById("rnnVerdict");
+  if (rs >= 0.5){ rv.innerHTML = "<span class=\"ok\">Still usable</span> \u2014 short chain."; }
+  else if (rs >= 0.25){ rv.innerHTML = "<span class=\"mid\">Fading</span> \u2014 recent inputs dominate."; }
+  else { rv.innerHTML = "<span class=\"no\">Effectively forgotten</span> \u2014 long-term dependency lost."; }
+  // LSTM
+  document.getElementById("hBar").style.width = "100%";
+  document.getElementById("hPct").textContent = "100% (latest input)";
+  var ls = state.cFact ? 1 : 0;
+  document.getElementById("lstmBar").style.width = (ls*100) + "%";
+  document.getElementById("lstmPct").textContent = ls ? "100% (kept)" : "0% (empty/removed)";
+  document.getElementById("lstmFactLabel").textContent = "In C: " + (state.cFact || "(nothing)");
+  var lv = document.getElementById("lstmVerdict");
+  if (state.cFact){ lv.innerHTML = "<span class=\"ok\">Kept at full strength</span> \u2014 survives any chain length until removed."; }
+  else { lv.innerHTML = "<span class=\"no\">C is empty</span> \u2014 use Add at a step that introduces a fact."; }
+  // final
+  var atEnd = state.idx === s.steps.length - 1;
+  var fb = document.getElementById("finalBox");
+  if (!atEnd){
+    fb.innerHTML = s.question + "<br><span style=\"color:#94a3b8\">Advance to the last step to see the verdict.</span>";
+  } else {
+    var rnnOk = rs >= 0.35;
+    var lstmOk = state.cFact === s.answerFact;
+    fb.innerHTML = s.question + "<br>" +
+      "RNN (single h): " + (rnnOk ? "<span class=\"ok\">can still answer \u2014 " + s.answerText + "</span>" : "<span class=\"no\">forgotten \u2014 cannot reliably answer</span>") +
+      " &nbsp;|&nbsp; LSTM (C = " + (state.cFact || "empty") + "): " + (lstmOk ? "<span class=\"ok\">correct \u2014 " + s.answerText + "</span>" : "<span class=\"no\">wrong fact in C \u2014 check your Keep/Remove/Add choices</span>");
+  }
+}
+function reset(){
+  state.idx = 0;
+  state.cFact = sc().steps[0].fact; // step 1 fact starts in C (lifted at first step)
+  render();
+}
+document.getElementById("scenario").addEventListener("change", function(e){ state.key = e.target.value; reset(); });
+document.getElementById("reset").addEventListener("click", reset);
+document.getElementById("next").addEventListener("click", function(){ if (state.idx < sc().steps.length-1){ state.idx++; render(); } });
+document.getElementById("prev").addEventListener("click", function(){ if (state.idx > 0){ state.idx--; render(); } });
+document.getElementById("btnKeep").addEventListener("click", function(){ render(); });
+document.getElementById("btnRemove").addEventListener("click", function(){ state.cFact = null; render(); });
+document.getElementById("btnAdd").addEventListener("click", function(){
+  var f = sc().steps[state.idx].fact;
+  if (f){ state.cFact = f; }
+  render();
+});
+reset();
+</script>
+</body>
+</html>

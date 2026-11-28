@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 84 — Transformer Inference: autoregressive step-through</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1220;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--good:#4ade80;--bad:#f43f5e;--warn:#fbbf24;--pur:#a78bfa}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:20px;max-width:980px;margin-inline:auto}
+  h1{font-size:22px;margin:0 0 4px}
+  .sub{color:var(--mut);font-size:14px;margin-bottom:16px}
+  .card{background:var(--panel);border:1px solid #1e293b;border-radius:12px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:15px;margin:0 0 8px;color:var(--acc)}
+  .toks{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .tok{border:1.5px solid var(--acc);border-radius:8px;padding:6px 12px;font-weight:600;font-size:15px}
+  .tok.enc{border-color:var(--warn)}
+  .tok.sos{border-color:var(--pur)}
+  .tok.new{border-color:var(--good);background:rgba(74,222,128,.12)}
+  .tok.dropped{opacity:.45;border-style:dashed}
+  .note{color:var(--mut);font-size:13px;margin-top:8px}
+  .pipe{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px}
+  .stage{border:1px solid #334155;border-radius:8px;padding:6px 10px}
+  .stage.on{border-color:var(--acc);background:rgba(56,189,248,.12);font-weight:700}
+  .arr{color:var(--mut)}
+  .bars{margin-top:6px}
+  .bar-row{display:flex;align-items:center;gap:10px;margin:5px 0;font-size:14px}
+  .bar-lab{width:70px;text-align:right;font-weight:600}
+  .bar-track{flex:1;height:18px;background:#1e293b;border-radius:5px;overflow:hidden}
+  .bar-fill{height:100%;background:var(--acc);width:0%}
+  .bar-row.win .bar-fill{background:var(--good)}
+  .bar-row.win .bar-lab{color:var(--good)}
+  .bar-val{width:64px;color:var(--mut);font-variant-numeric:tabular-nums}
+  .win-tag{color:var(--good);font-weight:700;font-size:12px}
+  button{background:var(--acc);color:#082f49;border:0;border-radius:9px;padding:10px 18px;font-size:15px;font-weight:700;cursor:pointer}
+  button:disabled{background:#334155;color:var(--mut);cursor:default}
+  button.ghost{background:transparent;color:var(--txt);border:1px solid #475569}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .out{font-size:19px;font-weight:700;color:var(--good)}
+  .eos{color:var(--bad)}
+  .stepinfo{font-size:14px;line-height:1.55}
+  .stepinfo b{color:var(--warn)}
+  code{background:#1e293b;border-radius:4px;padding:1px 5px;font-size:13px}
+  .foot{color:var(--mut);font-size:12.5px;margin-top:14px;line-height:1.5}
+</style>
+</head>
+<body>
+<h1>🤖 Day 84 — Transformer Inference</h1>
+<div class="sub">Autoregressive decoding, step by step: translating <b>"We are friends"</b> into Hindi, one word per timestep. Press <b>Next step</b> to run one full decoder pass.</div>
+
+<div class="card">
+  <h2>Encoder output (fixed — identical to training)</h2>
+  <div class="toks">
+    <span class="tok enc">we</span><span class="tok enc">are</span><span class="tok enc">friends</span>
+    <span class="note" style="margin:0">3 tokens × 512-dim context vectors (6 encoder blocks). Cross-attention reads these at every decoder step.</span>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Decoder input (grows by one token each step)</h2>
+  <div class="toks" id="decIn"></div>
+  <div class="note" id="keepNote"></div>
+</div>
+
+<div class="card">
+  <h2>One decoder pass — 6 blocks, 512-dim throughout</h2>
+  <div class="pipe" id="pipe"></div>
+  <div class="note">Masking stays ON during inference (upper triangle zeroed) — same preprocessing as training, otherwise a data shift hurts predictions.</div>
+</div>
+
+<div class="card">
+  <h2>Output layer: linear (512×V) → softmax → argmax</h2>
+  <div class="bars" id="bars"></div>
+  <div class="note" id="outNote"></div>
+</div>
+
+<div class="card">
+  <div class="row">
+    <button id="nextBtn">Next step ▶</button>
+    <button id="resetBtn" class="ghost">Reset</button>
+    <span class="stepinfo" id="stepInfo"></span>
+  </div>
+  <div style="margin-top:10px">Generated so far: <span class="out" id="genOut">—</span></div>
+</div>
+
+<div class="foot">
+  How to read this: at each timestep the decoder runs on <b>all tokens generated so far</b>, but <b>only the LAST vector</b> is sent to the output layer — earlier vectors are dropped because their words were already produced. The argmax word is appended to the input and the loop repeats until <b>EOS</b> is predicted, which stops generation.
+  Probabilities here are illustrative (computed by a real softmax over toy logits, not a trained model); the token sequence (SOS → hum → dost → hai → EOS), dimensions (512, FFN 512 → 2048 → 512, six blocks) and stopping rule are as stated in the video. Final output: <b>"Hum dost hain."</b>
+</div>
+
+<script>
+"use strict";
+// Toy vocabulary (a few Hindi words + EOS). V in the video = full Hindi vocab size.
+var VOCAB = ["hum", "dost", "hai", "tum", "main", "EOS"];
+// Toy logits per timestep, chosen so argmax gives hum -> dost -> hai -> EOS,
+// exactly the sequence worked through in the video.
+var LOGITS = [
+  [3.1, 1.2, 0.4, 1.8, 0.9, -1.5],   // step 1: input [SOS]            -> hum
+  [0.7, 3.4, 0.9, 0.2, 1.1, -1.2],   // step 2: input [SOS, hum]       -> dost
+  [0.5, 1.0, 3.2, 0.8, 0.3,  0.6],   // step 3: input [SOS, hum, dost] -> hai
+  [0.1, 0.3, 0.8, 0.2, 0.0,  3.6]    // step 4: input [..., hai]       -> EOS
+];
+var STAGES = ["Embed + position", "Masked self-attention", "Add & Norm", "Cross-attention", "Add & Norm", "FFN 512→2048→512", "Add & Norm", "× 6 blocks"];
+
+function softmax(xs) {
+  var m = Math.max.apply(null, xs);
+  var ex = xs.map(function (x) { return Math.exp(x - m); });
+  var s = ex.reduce(function (a, b) { return a + b; }, 0);
+  return ex.map(function (e) { return e / s; });
+}
+function argmax(xs) {
+  var bi = 0;
+  for (var i = 1; i < xs.length; i++) { if (xs[i] > xs[bi]) bi = i; }
+  return bi;
+}
+
+var step = 0; // 0 = not started; 1..4 = completed timesteps
+var generated = [];
+
+function el(id) { return document.getElementById(id); }
+
+function render() {
+  // Decoder input tokens: SOS + words generated so far (before this step's output is appended on next press)
+  var input = ["SOS"].concat(generated);
+  var decIn = el("decIn");
+  decIn.innerHTML = "";
+  input.forEach(function (t, i) {
+    var s = document.createElement("span");
+    var cls = "tok" + (t === "SOS" ? " sos" : "");
+    if (step > 0 && i === input.length - 1 && t !== "SOS") cls += " new";
+    s.className = cls;
+    s.textContent = t;
+    decIn.appendChild(s);
+  });
+  el("keepNote").textContent = step === 0
+    ? "Decoding starts from SOS (Start of Sentence). Press Next step to run timestep 1."
+    : "Vectors carried: " + input.length + " (one per input token). Only the LAST vector (" + input[input.length - 1] + ") goes to the output layer; earlier ones are dropped.";
+
+  // Pipeline stages highlight
+  var pipe = el("pipe");
+  pipe.innerHTML = "";
+  STAGES.forEach(function (st, i) {
+    var s = document.createElement("span");
+    s.className = "stage" + (step > 0 ? " on" : "");
+    s.textContent = st;
+    pipe.appendChild(s);
+    if (i < STAGES.length - 1) {
+      var a = document.createElement("span");
+      a.className = "arr"; a.textContent = "→";
+      pipe.appendChild(a);
+    }
+  });
+
+  // Output bars for the most recent completed step
+  var bars = el("bars");
+  bars.innerHTML = "";
+  if (step === 0) {
+    el("outNote").textContent = "No timestep run yet. The output layer projects the final 512-dim vector through a 512×V matrix, softmax gives one probability per vocabulary word, and argmax picks the next word.";
+    el("stepInfo").innerHTML = "Ready. <b>4 timesteps</b> expected: hum, dost, hai, then EOS.";
+    el("genOut").textContent = "—";
+    el("nextBtn").disabled = false;
+    el("nextBtn").textContent = "Next step ▶ (timestep 1)";
+    return;
+  }
+  var probs = softmax(LOGITS[step - 1]);
+  var win = argmax(probs);
+  VOCAB.forEach(function (w, i) {
+    var row = document.createElement("div");
+    row.className = "bar-row" + (i === win ? " win" : "");
+    var lab = document.createElement("div"); lab.className = "bar-lab"; lab.textContent = w;
+    var track = document.createElement("div"); track.className = "bar-track";
+    var fill = document.createElement("div"); fill.className = "bar-fill";
+    fill.style.width = (probs[i] * 100).toFixed(1) + "%";
+    track.appendChild(fill);
+    var val = document.createElement("div"); val.className = "bar-val";
+    val.textContent = probs[i].toFixed(3);
+    row.appendChild(lab); row.appendChild(track); row.appendChild(val);
+    if (i === win) {
+      var tag = document.createElement("span"); tag.className = "win-tag";
+      tag.textContent = "← argmax";
+      row.appendChild(tag);
+    }
+    bars.appendChild(row);
+  });
+  var word = VOCAB[win];
+  if (word === "EOS") {
+    el("outNote").innerHTML = "Argmax = <b>EOS</b> (End of Sentence) — generation <b>stops</b>. Final output: <b>\"Hum dost hain.\"</b> (We are friends.)";
+    el("stepInfo").innerHTML = "<b>Timestep 4 complete.</b> EOS predicted — inference stops. Total decoder passes: 4.";
+    el("genOut").innerHTML = "Hum dost hain. <span class=\"eos\">[EOS]</span>";
+    el("nextBtn").disabled = true;
+    el("nextBtn").textContent = "Done — EOS reached";
+  } else {
+    el("outNote").innerHTML = "Argmax = <b>\"" + word + "\"</b> — appended to the decoder input for the next timestep.";
+    el("stepInfo").innerHTML = "<b>Timestep " + step + " complete.</b> Input had " + (step) + " token(s); next input will have " + (step + 1) + ".";
+    el("genOut").textContent = generated.join(" ");
+    el("nextBtn").disabled = false;
+    el("nextBtn").textContent = "Next step ▶ (timestep " + (step + 1) + ")";
+  }
+}
+
+el("nextBtn").addEventListener("click", function () {
+  if (step >= 4) return;
+  var probs = softmax(LOGITS[step]);
+  var word = VOCAB[argmax(probs)];
+  step += 1;
+  if (word !== "EOS") generated.push(word);
+  render();
+});
+el("resetBtn").addEventListener("click", function () {
+  step = 0; generated = [];
+  render();
+});
+render();
+</script>
+</body>
+</html>
